@@ -37,6 +37,8 @@ Key variables:
 - `AUTH_TOKEN_SECRET`, `REFRESH_TOKEN_SECRET`, `PAYMENT_WEBHOOK_SECRET` (must be >= 32 random chars in `production`)
 - `CORS_ORIGINS` (comma-separated allowed origins; add the exact deployed web URL here when using a different frontend domain. The current Vercel frontend URL is allowed by default.)
 
+On production startup, the API imports categories and products from `apps/api/data/FAC_MART_Industrial_Product_Master.csv` when the catalog is empty. This does not create demo accounts or seller offers; sellers must publish inventory to show prices and stock.
+
 ## Running Locally
 
 1. Install workspace dependencies:
