@@ -35,7 +35,7 @@ Key variables:
 - `DATABASE_PATH` (default `./data/facmart.db`)
 - `UPLOAD_DIR` (default `./data/uploads`), `MAX_UPLOAD_BYTES` (default `2097152`)
 - `AUTH_TOKEN_SECRET`, `REFRESH_TOKEN_SECRET`, `PAYMENT_WEBHOOK_SECRET` (must be >= 32 random chars in `production`)
-- `CORS_ORIGINS` (comma-separated allowed origins)
+- `CORS_ORIGINS` (comma-separated allowed origins; add the exact deployed web URL here when using a different frontend domain. The current Vercel frontend URL is allowed by default.)
 
 ## Running Locally
 

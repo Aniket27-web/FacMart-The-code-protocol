@@ -102,14 +102,15 @@ export async function createFacMartApp(config: AppConfig): Promise<FacMartApp> {
   registerNotificationRoutes(router, notifications);
   registerAdminRoutes(router, database, notifications);
 
+  const moduleDir = import.meta?.dirname ?? process.cwd();
   const resolvedUploadRoot = path.resolve(config.uploadDir);
   const partsCandidates = [
-    path.resolve(import.meta.dirname, '../assets/parts'),
+    path.resolve(moduleDir, '../assets/parts'),
     path.resolve(process.cwd(), 'apps/api/assets/parts'),
   ];
   const resolvedPartsRoot =
     partsCandidates.find((p) => fs.existsSync(p)) ?? partsCandidates[0]!;
-  const resolvedWebDist = path.resolve(import.meta.dirname, '../../web/dist');
+  const resolvedWebDist = path.resolve(moduleDir, '../../web/dist');
 
   const handler = async (req: http.IncomingMessage, res: http.ServerResponse): Promise<void> => {
     try {

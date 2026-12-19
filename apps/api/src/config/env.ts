@@ -17,10 +17,12 @@ function loadDotEnv(filePath: string): void {
   }
 }
 
+const moduleDir = import.meta?.dirname ?? process.cwd();
+
 // Load backend-specific apps/api/.env first, then cwd .env, then workspace root .env
-loadDotEnv(path.resolve(import.meta.dirname, '../../.env'));
+loadDotEnv(path.resolve(moduleDir, '../../.env'));
 loadDotEnv(path.resolve(process.cwd(), '.env'));
-loadDotEnv(path.resolve(import.meta.dirname, '../../../../.env'));
+loadDotEnv(path.resolve(moduleDir, '../../../../.env'));
 
 export interface AppConfig {
   nodeEnv: string;
@@ -60,10 +62,17 @@ export function loadConfig(overrides: Partial<AppConfig> = {}): AppConfig {
 
   const corsOrigins =
     overrides.corsOrigins ??
-    (process.env.CORS_ORIGINS ?? 'http://localhost:5173,http://127.0.0.1:5173,http://localhost:8081')
-      .split(',')
-      .map((s) => s.trim())
-      .filter(Boolean);
+    Array.from(
+      new Set([
+        ...(process.env.CORS_ORIGINS ??
+          'http://localhost:5173,http://127.0.0.1:5173,http://localhost:8081')
+          .split(',')
+          .map((s) => s.trim())
+          .filter(Boolean),
+        // The production web app is hosted separately on Vercel from the API.
+        'https://fac-mart-the-code-protocol-1-iizo.vercel.app',
+      ])
+    );
 
   if (nodeEnv === 'production') {
     for (const [name, val] of [
@@ -95,11 +104,11 @@ export function loadConfig(overrides: Partial<AppConfig> = {}): AppConfig {
     databasePath:
       overrides.databasePath ??
       process.env.DATABASE_PATH ??
-      (isVercel ? '/tmp/facmart.db' : path.resolve(import.meta.dirname, '../../data/facmart.db')),
+      (isVercel ? '/tmp/facmart.db' : path.resolve(moduleDir, '../../data/facmart.db')),
     uploadDir:
       overrides.uploadDir ??
       process.env.UPLOAD_DIR ??
-      (isVercel ? '/tmp/facmart-uploads' : path.resolve(import.meta.dirname, '../../data/uploads')),
+      (isVercel ? '/tmp/facmart-uploads' : path.resolve(moduleDir, '../../data/uploads')),
     maxUploadBytes: overrides.maxUploadBytes ?? Number(process.env.MAX_UPLOAD_BYTES ?? 2 * 1024 * 1024),
     authTokenSecret,
     refreshTokenSecret,

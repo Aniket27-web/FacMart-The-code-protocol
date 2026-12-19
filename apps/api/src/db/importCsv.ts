@@ -11,8 +11,9 @@ async function main(): Promise<void> {
     process.exit(1);
   }
 
+  const moduleDir = import.meta?.dirname ?? process.cwd();
   const cwdCandidate = path.resolve(process.cwd(), fileArg);
-  const rootCandidate = path.resolve(import.meta.dirname, '../../../..', fileArg);
+  const rootCandidate = path.resolve(moduleDir, '../../../..', fileArg);
   const csvPath = fs.existsSync(cwdCandidate) ? cwdCandidate : rootCandidate;
   if (!fs.existsSync(csvPath)) {
     console.error(`CSV file not found: ${cwdCandidate}`);

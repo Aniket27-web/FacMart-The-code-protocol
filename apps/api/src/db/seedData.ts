@@ -6,10 +6,11 @@ import type { FacMartDatabase } from './database.ts';
 import { hashPassword } from '../security/crypto.ts';
 
 function loadMasterCsvText(): string {
+  const moduleDir = import.meta?.dirname ?? process.cwd();
   const candidates = [
-    path.resolve(import.meta.dirname, '../../data/FAC_MART_Industrial_Product_Master.csv'),
+    path.resolve(moduleDir, '../../data/FAC_MART_Industrial_Product_Master.csv'),
     path.resolve(process.cwd(), 'apps/api/data/FAC_MART_Industrial_Product_Master.csv'),
-    path.resolve(import.meta.dirname, '../../../../FAC_MART_Industrial_Product_Master.csv'),
+    path.resolve(moduleDir, '../../../../FAC_MART_Industrial_Product_Master.csv'),
   ];
   for (const candidate of candidates) {
     if (fs.existsSync(candidate)) {
