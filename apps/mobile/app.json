@@ -1,0 +1,21 @@
+{
+  "expo": {
+    "name": "FacMart",
+    "slug": "facmart",
+    "version": "0.1.0",
+    "orientation": "portrait",
+    "icon": "./assets/facmart-logo.png",
+    "userInterfaceStyle": "light",
+    "ios": {
+      "supportsTablet": true,
+      "bundleIdentifier": "in.facmart.app"
+    },
+    "android": {
+      "package": "in.facmart.app",
+      "adaptiveIcon": {
+        "foregroundImage": "./assets/facmart-logo.png",
+        "backgroundColor": "#ffffff"
+      }
+    }
+  }
+}

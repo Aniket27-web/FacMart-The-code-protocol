@@ -1,0 +1,17 @@
+node_modules/
+dist/
+build/
+.expo/
+.env
+.env.*
+!.env.example
+*.db
+*.db-shm
+*.db-wal
+*.log
+logs/
+apps/api/data/*
+!apps/api/data/FAC_MART_Industrial_Product_Master.csv
+.DS_Store
+Thumbs.db
+coverage/

@@ -1,0 +1,33 @@
+{
+  "name": "facmart",
+  "version": "0.1.0",
+  "private": true,
+  "description": "FacMart — Multi-vendor hardware and industrial spare-parts marketplace",
+  "workspaces": [
+    "packages/*",
+    "apps/*"
+  ],
+  "scripts": {
+    "postinstall": "node scripts/link-shared.mjs",
+    "dev": "node scripts/dev-all.mjs",
+    "dev:api": "npm run dev --workspace=@facmart/api",
+    "dev:web": "npm run dev --workspace=@facmart/web",
+    "dev:mobile": "npm run start --workspace=@facmart/mobile",
+    "build:web": "npm run build --workspace=@facmart/web",
+    "migrate": "npm run migrate --workspace=@facmart/api",
+    "seed": "npm run seed --workspace=@facmart/api",
+    "import:csv": "npm run import:csv --workspace=@facmart/api",
+    "test:api": "npm run test --workspace=@facmart/api",
+    "test:shared": "npm run test --workspace=@facmart/shared",
+    "test": "npm run test:shared && npm run test:api",
+    "typecheck": "npm run typecheck --workspaces --if-present"
+  },
+  "devDependencies": {
+    "@types/node": "^22.15.0",
+    "@types/react": "~19.0.10",
+    "typescript": "~5.8.3"
+  },
+  "engines": {
+    "node": ">=24.0.0"
+  }
+}
