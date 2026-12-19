@@ -3,7 +3,7 @@ import { DEFAULT_CITY_PRESETS, FacMartApiClient } from '@facmart/shared';
 
 function resolveDefaultApiUrl(): string {
   if (process.env.EXPO_PUBLIC_API_URL) {
-    return process.env.EXPO_PUBLIC_API_URL;
+    return process.env.EXPO_PUBLIC_API_URL.replace(/\/+$/, '');
   }
   if (Platform.OS === 'android') {
     return 'http://10.0.2.2:4000';

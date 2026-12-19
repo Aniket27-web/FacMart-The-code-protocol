@@ -1,0 +1,14 @@
+{
+  "$schema": "https://openapi.vercel.sh/vercel.json",
+  "version": 2,
+  "installCommand": "npm install --install-links",
+  "buildCommand": "node scripts/link-shared.mjs",
+  "functions": {
+    "api/index.ts": {
+      "includeFiles": "{apps/api/assets/**,apps/api/data/FAC_MART_Industrial_Product_Master.csv,packages/shared/**,apps/api/src/**}"
+    }
+  },
+  "rewrites": [
+    { "source": "/(.*)", "destination": "/api/index" }
+  ]
+}

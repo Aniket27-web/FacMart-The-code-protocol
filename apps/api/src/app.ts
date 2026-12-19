@@ -28,6 +28,7 @@ import { RateLimiter } from './security/rateLimit.ts';
 
 export interface FacMartApp {
   server: http.Server;
+  handler: (req: http.IncomingMessage, res: http.ServerResponse) => Promise<void>;
   database: FacMartDatabase;
   config: AppConfig;
   queue: BackgroundJobQueue;
@@ -102,10 +103,15 @@ export async function createFacMartApp(config: AppConfig): Promise<FacMartApp> {
   registerAdminRoutes(router, database, notifications);
 
   const resolvedUploadRoot = path.resolve(config.uploadDir);
-  const resolvedPartsRoot = path.resolve(import.meta.dirname, '../assets/parts');
+  const partsCandidates = [
+    path.resolve(import.meta.dirname, '../assets/parts'),
+    path.resolve(process.cwd(), 'apps/api/assets/parts'),
+  ];
+  const resolvedPartsRoot =
+    partsCandidates.find((p) => fs.existsSync(p)) ?? partsCandidates[0]!;
   const resolvedWebDist = path.resolve(import.meta.dirname, '../../web/dist');
 
-  const server = http.createServer(async (req, res) => {
+  const handler = async (req: http.IncomingMessage, res: http.ServerResponse): Promise<void> => {
     try {
       applySecurityHeaders(req, res, config.corsOrigins);
 
@@ -239,13 +245,16 @@ export async function createFacMartApp(config: AppConfig): Promise<FacMartApp> {
         },
       });
     }
-  });
+  };
+
+  const server = http.createServer(handler);
 
   server.requestTimeout = 30_000;
   server.headersTimeout = 10_000;
 
   return {
     server,
+    handler,
     database,
     config,
     queue,

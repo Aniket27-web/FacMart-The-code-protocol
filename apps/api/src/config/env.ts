@@ -80,11 +80,13 @@ export function loadConfig(overrides: Partial<AppConfig> = {}): AppConfig {
     }
   }
 
+  const isVercel = process.env.VERCEL === '1';
+
   return {
     nodeEnv,
     port: overrides.port ?? Number(process.env.PORT ?? 4000),
     host: overrides.host ?? process.env.HOST ?? '127.0.0.1',
-    trustProxy: overrides.trustProxy ?? process.env.TRUST_PROXY === 'true',
+    trustProxy: overrides.trustProxy ?? (isVercel || process.env.TRUST_PROXY === 'true'),
     databaseUrl:
       overrides.databaseUrl !== undefined
         ? overrides.databaseUrl
@@ -93,11 +95,11 @@ export function loadConfig(overrides: Partial<AppConfig> = {}): AppConfig {
     databasePath:
       overrides.databasePath ??
       process.env.DATABASE_PATH ??
-      path.resolve(import.meta.dirname, '../../data/facmart.db'),
+      (isVercel ? '/tmp/facmart.db' : path.resolve(import.meta.dirname, '../../data/facmart.db')),
     uploadDir:
       overrides.uploadDir ??
       process.env.UPLOAD_DIR ??
-      path.resolve(import.meta.dirname, '../../data/uploads'),
+      (isVercel ? '/tmp/facmart-uploads' : path.resolve(import.meta.dirname, '../../data/uploads')),
     maxUploadBytes: overrides.maxUploadBytes ?? Number(process.env.MAX_UPLOAD_BYTES ?? 2 * 1024 * 1024),
     authTokenSecret,
     refreshTokenSecret,

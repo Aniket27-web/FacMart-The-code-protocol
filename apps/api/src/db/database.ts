@@ -1,6 +1,6 @@
 import fs from 'node:fs';
 import path from 'node:path';
-import { DatabaseSync, type SQLInputValue } from 'node:sqlite';
+import type { DatabaseSync, SQLInputValue } from 'node:sqlite';
 import { Pool, type PoolClient } from 'pg';
 import { applySchema } from './schema.ts';
 
@@ -75,6 +75,7 @@ export interface DatabaseOptions {
 
 export class FacMartDatabase implements DbClient {
   readonly dialect: 'postgres' | 'sqlite';
+  private sqlitePath: string | null = null;
   private sqliteDb: DatabaseSync | null = null;
   private pgPool: Pool | null = null;
   private sqliteTxChain: Promise<void> = Promise.resolve();
@@ -90,24 +91,28 @@ export class FacMartDatabase implements DbClient {
       this.pgPool = new Pool({
         connectionString: opts.databaseUrl,
         ...(useSsl ? { ssl: { rejectUnauthorized: false } } : {}),
-        max: 15,
+        max: process.env.VERCEL === '1' ? 5 : 15,
         idleTimeoutMillis: 30_000,
       });
     } else {
       this.dialect = 'sqlite';
-      const dbPath = opts.databasePath ?? ':memory:';
-      if (dbPath !== ':memory:') {
-        fs.mkdirSync(path.dirname(dbPath), { recursive: true });
-      }
-      this.sqliteDb = new DatabaseSync(dbPath);
-      this.sqliteDb.exec('PRAGMA journal_mode = WAL;');
-      this.sqliteDb.exec('PRAGMA foreign_keys = ON;');
-      this.sqliteDb.exec('PRAGMA busy_timeout = 5000;');
+      this.sqlitePath = opts.databasePath ?? ':memory:';
     }
   }
 
   async init(): Promise<void> {
     if (this.initialized) return;
+    if (this.dialect === 'sqlite' && !this.sqliteDb) {
+      const dbPath = this.sqlitePath ?? ':memory:';
+      if (dbPath !== ':memory:') {
+        fs.mkdirSync(path.dirname(dbPath), { recursive: true });
+      }
+      const { DatabaseSync: SqliteSync } = await import('node:sqlite');
+      this.sqliteDb = new SqliteSync(dbPath);
+      this.sqliteDb.exec('PRAGMA journal_mode = WAL;');
+      this.sqliteDb.exec('PRAGMA foreign_keys = ON;');
+      this.sqliteDb.exec('PRAGMA busy_timeout = 5000;');
+    }
     await applySchema(this);
     this.initialized = true;
   }
