@@ -6,6 +6,7 @@ import {
   type FacMartApiClient,
   type OrderInvoice,
 } from '@facmart/shared';
+import { resolveWebAssetUrl } from '../lib/api.ts';
 import { InvoiceModal } from './InvoiceModal.tsx';
 
 interface CartCheckoutViewProps {
@@ -180,7 +181,7 @@ export function CartCheckoutView({
                 <div style={{ display: 'flex', gap: 12, alignItems: 'center' }}>
                   <img
                     className="part-thumb-sm"
-                    src={item.productImageUrl ?? '/parts/generic-part.png'}
+                    src={resolveWebAssetUrl(item.productImageUrl)}
                     alt={item.productName}
                   />
                   <div style={{ flex: 1 }}>

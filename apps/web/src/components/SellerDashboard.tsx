@@ -7,6 +7,7 @@ import {
   type SellerListing,
   type SellerProfile,
 } from '@facmart/shared';
+import { resolveWebAssetUrl } from '../lib/api.ts';
 import { uploadImageFile } from '../lib/imageUpload.ts';
 
 interface SellerDashboardProps {
@@ -293,7 +294,7 @@ export function SellerDashboard({ api, sellerProfile, categories }: SellerDashbo
             />
             {prodImageUrl && (
               <img
-                src={prodImageUrl}
+                src={resolveWebAssetUrl(prodImageUrl)}
                 alt="Product preview"
                 style={{
                   marginTop: 8,

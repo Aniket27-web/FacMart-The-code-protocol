@@ -7,7 +7,7 @@ import {
   type RankedSellerOffer,
   type SellerType,
 } from '@facmart/shared';
-import type { CityPreset } from '../lib/api.ts';
+import { resolveWebAssetUrl, type CityPreset } from '../lib/api.ts';
 import type { ActiveTab } from './Navbar.tsx';
 
 function sellerTypeLabel(type?: SellerType): string {
@@ -155,10 +155,10 @@ export function CatalogView({
         <div className="card" style={{ marginBottom: 16 }}>
           <div style={{ display: 'flex', gap: 16, flexWrap: 'wrap', alignItems: 'flex-start' }}>
             <img
-              src={detail.product.imageUrl ?? '/parts/generic-part.png'}
+              src={resolveWebAssetUrl(detail.product.imageUrl)}
               alt={detail.product.name}
               onError={(e) => {
-                e.currentTarget.src = '/parts/generic-part.png';
+                e.currentTarget.src = resolveWebAssetUrl('/parts/generic-part.png');
               }}
               style={{
                 width: 240,
@@ -373,10 +373,10 @@ export function CatalogView({
                   <div>
                     <img
                       className="part-thumb"
-                      src={p.imageUrl ?? '/parts/generic-part.png'}
+                      src={resolveWebAssetUrl(p.imageUrl)}
                       alt={p.name}
                       onError={(e) => {
-                        e.currentTarget.src = '/parts/generic-part.png';
+                        e.currentTarget.src = resolveWebAssetUrl('/parts/generic-part.png');
                       }}
                     />
                     <div className="row-between">

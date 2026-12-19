@@ -17,8 +17,10 @@ function loadDotEnv(filePath: string): void {
   }
 }
 
+// Load backend-specific apps/api/.env first, then cwd .env, then workspace root .env
+loadDotEnv(path.resolve(import.meta.dirname, '../../.env'));
 loadDotEnv(path.resolve(process.cwd(), '.env'));
-loadDotEnv(path.resolve(process.cwd(), '../../.env'));
+loadDotEnv(path.resolve(import.meta.dirname, '../../../../.env'));
 
 export interface AppConfig {
   nodeEnv: string;

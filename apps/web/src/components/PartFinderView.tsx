@@ -5,6 +5,7 @@ import {
   type FacMartApiClient,
   type PartFinderResult,
 } from '@facmart/shared';
+import { resolveWebAssetUrl } from '../lib/api.ts';
 
 interface PartFinderViewProps {
   api: FacMartApiClient;
@@ -111,7 +112,7 @@ export function PartFinderView({ api, categories, onOpenProduct }: PartFinderVie
                 <div key={r.product.id} className="card">
                   <img
                     className="part-thumb"
-                    src={r.product.imageUrl ?? '/parts/generic-part.png'}
+                    src={resolveWebAssetUrl(r.product.imageUrl)}
                     alt={r.product.name}
                   />
                   <div className="row-between">

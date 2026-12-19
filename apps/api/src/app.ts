@@ -62,6 +62,7 @@ function serveStaticFile(
   res.statusCode = 200;
   res.setHeader('Content-Type', MIME_BY_EXT[ext] ?? 'application/octet-stream');
   res.setHeader('Cache-Control', cacheControl);
+  res.setHeader('Cross-Origin-Resource-Policy', 'cross-origin');
   fs.createReadStream(safePath).pipe(res);
   return true;
 }
@@ -169,6 +170,10 @@ export async function createFacMartApp(config: AppConfig): Promise<FacMartApp> {
           if (serveStaticFile(res, resolvedWebDist, 'index.html', 'no-cache')) {
             return;
           }
+        }
+        if (req.method === 'GET' && pathname === '/') {
+          sendJson(res, 200, { service: 'facmart-api', status: 'ok', health: '/health' });
+          return;
         }
         sendJson(res, 404, {
           error: { code: 'NOT_FOUND', message: `Route ${req.method} ${pathname} not found` },

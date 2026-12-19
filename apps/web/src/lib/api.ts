@@ -27,7 +27,16 @@ export function saveStoredSession(session: AuthSession | null): void {
   }
 }
 
-const API_BASE = import.meta.env.VITE_API_BASE_URL ?? '';
+const API_BASE = (import.meta.env.VITE_API_BASE_URL ?? '').replace(/\/+$/, '');
+
+export function resolveWebAssetUrl(pathOrUrl: string | null | undefined): string {
+  const path = pathOrUrl || '/parts/generic-part.png';
+  if (/^https?:\/\//i.test(path) || path.startsWith('data:') || path.startsWith('blob:')) {
+    return path;
+  }
+  const normalized = path.startsWith('/') ? path : `/${path}`;
+  return API_BASE ? `${API_BASE}${normalized}` : normalized;
+}
 
 export function createWebApiClient(onUnauthorized?: () => void): FacMartApiClient {
   return new FacMartApiClient({

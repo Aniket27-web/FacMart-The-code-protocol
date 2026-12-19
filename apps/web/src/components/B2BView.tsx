@@ -9,7 +9,7 @@ import {
   type RfqRequest,
   type UserRole,
 } from '@facmart/shared';
-import type { CityPreset } from '../lib/api.ts';
+import { resolveWebAssetUrl, type CityPreset } from '../lib/api.ts';
 import { uploadImageFile } from '../lib/imageUpload.ts';
 
 interface B2BViewProps {
@@ -360,7 +360,7 @@ export function B2BView({ api, role, categories, city, onRequireAuth }: B2BViewP
                 />
                 {emImageUrl && (
                   <img
-                    src={emImageUrl}
+                    src={resolveWebAssetUrl(emImageUrl)}
                     alt="Part preview"
                     style={{
                       marginTop: 8,
@@ -400,7 +400,7 @@ export function B2BView({ api, role, categories, city, onRequireAuth }: B2BViewP
                 </div>
                 {a.imageUrl && (
                   <img
-                    src={a.imageUrl}
+                    src={resolveWebAssetUrl(a.imageUrl)}
                     alt={a.title}
                     style={{
                       marginTop: 8,
