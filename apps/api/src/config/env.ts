@@ -19,6 +19,14 @@ function loadDotEnv(filePath: string): void {
 
 const moduleDir = import.meta?.dirname ?? process.cwd();
 
+function normalizeCorsOrigin(value: string): string | null {
+  try {
+    return new URL(value.trim()).origin;
+  } catch {
+    return null;
+  }
+}
+
 // Load backend-specific apps/api/.env first, then cwd .env, then workspace root .env
 loadDotEnv(path.resolve(moduleDir, '../../.env'));
 loadDotEnv(path.resolve(process.cwd(), '.env'));
@@ -67,8 +75,8 @@ export function loadConfig(overrides: Partial<AppConfig> = {}): AppConfig {
         ...(process.env.CORS_ORIGINS ??
           'http://localhost:5173,http://127.0.0.1:5173,http://localhost:8081')
           .split(',')
-          .map((s) => s.trim())
-          .filter(Boolean),
+          .map(normalizeCorsOrigin)
+          .filter((origin): origin is string => origin !== null),
         // The production web app is hosted separately on Vercel from the API.
         'https://fac-mart-the-code-protocol-1-iizo.vercel.app',
       ])
