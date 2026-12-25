@@ -9,6 +9,8 @@ import {
   rankSellerOffers,
   scorePartCompatibility,
   validateLoginInput,
+  validateEmergencyAlertInput,
+  validateEmergencyResponseInput,
   validateRegisterInput,
 } from './index.ts';
 import type { Product, SellerListing } from './types.ts';
@@ -131,6 +133,38 @@ describe('@facmart/shared business & validation', () => {
       lng: 78.9835,
     });
     assert.equal(good.valid, true);
+  });
+
+  it('validates emergency procurement quantities, deadlines, priorities, and verified stock details', () => {
+    const request = validateEmergencyAlertInput({
+      title: 'Bearing for line 4',
+      machineModel: 'Press 40T',
+      partCode: 'BRG-40',
+      description: 'Production line is stopped',
+      urgency: 'critical',
+      lat: 21.1,
+      lng: 78.98,
+      city: 'Nagpur',
+      requiredQuantity: 2,
+      priority: 'critical',
+      requiredBy: '2027-02-15T10:00:00.000Z',
+    });
+    assert.equal(request.valid, true);
+    assert.equal(request.data.requiredQuantity, 2);
+    assert.equal(
+      validateEmergencyAlertInput({
+        title: 'Bearing for line 4', machineModel: 'Press 40T', description: 'Stopped line',
+        urgency: 'critical', lat: 21.1, lng: 78.98, city: 'Nagpur', requiredQuantity: 1.5,
+      }).valid,
+      false
+    );
+    assert.equal(
+      validateEmergencyResponseInput({
+        quotedPricePaise: 50000, etaMinutes: 30, message: 'Physically checked',
+        verifiedQuantity: 2, stockCondition: 'new', afterHoursAvailable: true,
+      }).valid,
+      true
+    );
   });
 
   it('matches imperfect paper codes and dimensions fuzzily', () => {

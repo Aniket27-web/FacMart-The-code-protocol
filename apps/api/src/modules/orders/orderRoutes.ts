@@ -1,6 +1,7 @@
 import { isValidOrderStatus } from '@facmart/shared';
 import { HttpError, type HttpRouter } from '../../http/router.ts';
 import { requireAuth } from '../auth/authService.ts';
+import { buildInvoicePdf } from './invoicePdf.ts';
 import type { OrderService } from './orderService.ts';
 
 export function registerOrderRoutes(router: HttpRouter, orderService: OrderService): void {
@@ -45,6 +46,11 @@ export function registerOrderRoutes(router: HttpRouter, orderService: OrderServi
     return orderService.confirmDemoPayment(auth.userId, body);
   });
 
+  router.get('/api/orders/tracking/live', async (ctx) => {
+    const auth = requireAuth(ctx);
+    return { items: await orderService.listLiveDeliveryTracking(auth) };
+  });
+
   router.get('/api/orders', async (ctx) => {
     const auth = requireAuth(ctx);
     const limit = ctx.query.get('limit') ? Number(ctx.query.get('limit')) : undefined;
@@ -52,9 +58,45 @@ export function registerOrderRoutes(router: HttpRouter, orderService: OrderServi
     return orderService.listOrders(auth, { limit, offset });
   });
 
+  router.get('/api/orders/:id/tracking', async (ctx) => {
+    const auth = requireAuth(ctx);
+    return { tracking: await orderService.getOrderTracking(auth, ctx.params.id!) };
+  });
+
+  router.patch('/api/orders/:id/tracking', async (ctx) => {
+    const auth = requireAuth(ctx);
+    const body = await ctx.readJson();
+    return { tracking: await orderService.updateOrderTracking(auth, ctx.params.id!, body) };
+  });
+
   router.get('/api/orders/:id/invoice', async (ctx) => {
     const auth = requireAuth(ctx);
     return { invoice: await orderService.getOrderInvoice(auth, ctx.params.id!) };
+  });
+
+  router.post('/api/orders/:id/invoice/token', async (ctx) => {
+    const auth = requireAuth(ctx);
+    const token = await orderService.issueInvoiceDownloadToken(auth, ctx.params.id!);
+    return { token, expiresInSeconds: 120 };
+  });
+
+  router.get('/api/orders/:id/invoice/pdf', async (ctx) => {
+    const dlToken = ctx.query.get('dlToken');
+    const auth = dlToken
+      ? orderService.verifyInvoiceDownloadToken(dlToken, ctx.params.id!)
+      : requireAuth(ctx);
+    const invoice = await orderService.getOrderInvoice(auth, ctx.params.id!);
+    const pdf = buildInvoicePdf(invoice);
+    const safeNumber = invoice.invoiceNumber.replace(/[^A-Za-z0-9._-]/g, '_');
+    return {
+      status: 200,
+      headers: {
+        'Content-Type': 'application/pdf',
+        'Content-Disposition': `attachment; filename="FACMART-${safeNumber}.pdf"`,
+        'Cache-Control': 'no-store',
+      },
+      rawBody: pdf,
+    };
   });
 
   router.get('/api/addresses', async (ctx) => {

@@ -1,17 +1,12 @@
 import { loadConfig } from './config/env.ts';
 import { createFacMartApp } from './app.ts';
-import { seedDevelopmentDatabase } from './db/seedData.ts';
-import { seedMasterCatalogIfEmpty } from './db/masterCatalog.ts';
+import { bootstrapDatabase } from './db/masterCatalog.ts';
 
 async function main(): Promise<void> {
   const config = loadConfig();
   const app = await createFacMartApp(config);
 
-  if (config.nodeEnv === 'development') {
-    await seedDevelopmentDatabase(app.database);
-  } else if (config.nodeEnv === 'production') {
-    await seedMasterCatalogIfEmpty(app.database);
-  }
+  await bootstrapDatabase(app.database, config.nodeEnv);
 
   app.server.on('error', async (err: NodeJS.ErrnoException) => {
     if (err.code === 'EADDRINUSE') {

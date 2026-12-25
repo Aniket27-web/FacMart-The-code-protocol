@@ -48,7 +48,14 @@ export function CatalogView({
   const [page, setPage] = useState(0);
   const [total, setTotal] = useState(0);
   const [products, setProducts] = useState<
-    Array<Product & { lowestPricePaise: number | null; offerCount: number }>
+    Array<
+      Product & {
+        lowestPricePaise: number | null;
+        lowestListingId?: string | null;
+        lowestMinOrderQty?: number | null;
+        offerCount: number;
+      }
+    >
   >([]);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -121,17 +128,35 @@ export function CatalogView({
     };
   }, [api, selectedProductId, compareQty, city]);
 
-  const handleAdd = async (listingId: string) => {
+  const handleAdd = async (listingId: string, qtyOverride?: number) => {
     if (!isAuthenticated) {
       onRequireAuth();
       return;
     }
+    const quantity = qtyOverride ?? compareQty;
     setActionMessage(null);
     setError(null);
     try {
-      await api.addToCart({ listingId, quantity: compareQty });
-      setActionMessage(`Added ${compareQty} unit(s) to cart.`);
+      await api.addToCart({ listingId, quantity });
+      setActionMessage(`Added ${quantity} unit(s) to cart.`);
       onCartChanged();
+    } catch (err) {
+      setError((err as Error).message);
+    }
+  };
+
+  const handleBuyNow = async (listingId: string, qtyOverride?: number) => {
+    if (!isAuthenticated) {
+      onRequireAuth();
+      return;
+    }
+    const quantity = qtyOverride ?? compareQty;
+    setActionMessage(null);
+    setError(null);
+    try {
+      await api.addToCart({ listingId, quantity });
+      onCartChanged();
+      onNavigate('cart');
     } catch (err) {
       setError((err as Error).message);
     }
@@ -262,15 +287,24 @@ export function CatalogView({
                 <div style={{ textAlign: 'right' }}>
                   <div className="price">{formatInr(offer.effectiveUnitPricePaise)}</div>
                   <div className="muted">per {detail.product.unit} (+GST)</div>
-                  <button
-                    type="button"
-                    className="btn btn-primary btn-sm"
-                    style={{ marginTop: 6 }}
-                    disabled={offer.stockQty < Math.max(compareQty, offer.minOrderQty)}
-                    onClick={() => handleAdd(offer.id)}
-                  >
-                    {offer.stockQty < offer.minOrderQty ? 'Out of Stock' : 'Add to Cart'}
-                  </button>
+                  <div style={{ display: 'flex', gap: 6, marginTop: 6, justifyContent: 'flex-end', flexWrap: 'wrap' }}>
+                    <button
+                      type="button"
+                      className="btn btn-sm"
+                      disabled={offer.stockQty < Math.max(compareQty, offer.minOrderQty)}
+                      onClick={() => handleAdd(offer.id)}
+                    >
+                      {offer.stockQty < offer.minOrderQty ? 'Out of Stock' : 'Add to Cart'}
+                    </button>
+                    <button
+                      type="button"
+                      className="btn btn-primary btn-sm"
+                      disabled={offer.stockQty < Math.max(compareQty, offer.minOrderQty)}
+                      onClick={() => handleBuyNow(offer.id)}
+                    >
+                      Buy Item
+                    </button>
+                  </div>
                 </div>
               </div>
             ))}
@@ -317,6 +351,18 @@ export function CatalogView({
 
       <section>
         {error && <div className="alert alert-error">{error}</div>}
+        {actionMessage && (
+          <div className="alert alert-success row-between">
+            <span>{actionMessage}</span>
+            <button
+              type="button"
+              className="btn btn-sm btn-primary"
+              onClick={() => onNavigate('cart')}
+            >
+              Go to Cart
+            </button>
+          </div>
+        )}
 
         <div className="card row-between" style={{ marginBottom: 14, background: '#fff' }}>
           <div>
@@ -375,6 +421,8 @@ export function CatalogView({
                       className="part-thumb"
                       src={resolveWebAssetUrl(p.imageUrl)}
                       alt={p.name}
+                      loading="lazy"
+                      decoding="async"
                       onError={(e) => {
                         e.currentTarget.src = resolveWebAssetUrl('/parts/generic-part.png');
                       }}
@@ -402,13 +450,33 @@ export function CatalogView({
                           per {p.unit} • {p.offerCount} offer(s)
                         </div>
                       </div>
-                      <button
-                        type="button"
-                        className="btn btn-primary btn-sm"
-                        onClick={() => onSelectProduct(p.id)}
-                      >
-                        View Offers
-                      </button>
+                      <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', justifyContent: 'flex-end' }}>
+                        {p.lowestListingId && (
+                          <>
+                            <button
+                              type="button"
+                              className="btn btn-sm"
+                              onClick={() => handleAdd(p.lowestListingId!, p.lowestMinOrderQty ?? 1)}
+                            >
+                              Add to Cart
+                            </button>
+                            <button
+                              type="button"
+                              className="btn btn-primary btn-sm"
+                              onClick={() => handleBuyNow(p.lowestListingId!, p.lowestMinOrderQty ?? 1)}
+                            >
+                              Buy Item
+                            </button>
+                          </>
+                        )}
+                        <button
+                          type="button"
+                          className={p.lowestListingId ? 'btn btn-sm' : 'btn btn-primary btn-sm'}
+                          onClick={() => onSelectProduct(p.id)}
+                        >
+                          View Offers
+                        </button>
+                      </div>
                     </div>
                   </div>
                 </article>

@@ -29,12 +29,23 @@ export function AlertsRfqScreen({ api, role, city, onRequireAuth }: AlertsRfqScr
   const [description, setDescription] = useState('');
   const [imageUrl, setImageUrl] = useState('');
   const [urgency, setUrgency] = useState<'critical' | 'high'>('critical');
+  const [priority, setPriority] = useState<'critical' | 'high' | 'medium'>('critical');
+  const [quantity, setQuantity] = useState('1');
+  const [manufacturer, setManufacturer] = useState('');
+  const [technicalSpecs, setTechnicalSpecs] = useState('');
+  const [factoryName, setFactoryName] = useState('');
+  const [deliveryAddress, setDeliveryAddress] = useState('');
+  const [requiredBy, setRequiredBy] = useState('');
 
   // Seller Reaction form
   const [reactingAlertId, setReactingAlertId] = useState<string | null>(null);
   const [reactPriceRs, setReactPriceRs] = useState('1500');
   const [reactEtaMins, setReactEtaMins] = useState('30');
   const [reactNote, setReactNote] = useState('In stock — ready for immediate dispatch');
+  const [reactVerifiedQuantity, setReactVerifiedQuantity] = useState('');
+  const [reactCondition, setReactCondition] = useState<'new' | 'surplus' | 'refurbished' | 'used'>('new');
+  const [reactAfterHours, setReactAfterHours] = useState(false);
+  const [reactPickup, setReactPickup] = useState(false);
 
   const [msg, setMsg] = useState<string | null>(null);
   const [errMsg, setErrMsg] = useState<string | null>(null);
@@ -89,6 +100,13 @@ export function AlertsRfqScreen({ api, role, city, onRequireAuth }: AlertsRfqScr
           description.trim() || `Urgent spare requirement from ${city.name}, Nagpur MIDC`,
         imageUrl: imageUrl.trim() || null,
         urgency,
+        priority,
+        requiredQuantity: Number(quantity),
+        manufacturer: manufacturer.trim(),
+        technicalSpecs: technicalSpecs.trim(),
+        factoryName: factoryName.trim(),
+        deliveryAddress: deliveryAddress.trim(),
+        requiredBy: requiredBy.trim() || null,
         lat: city.lat,
         lng: city.lng,
         radiusKm: 60,
@@ -99,6 +117,12 @@ export function AlertsRfqScreen({ api, role, city, onRequireAuth }: AlertsRfqScr
       setPartCode('');
       setDescription('');
       setImageUrl('');
+      setQuantity('1');
+      setManufacturer('');
+      setTechnicalSpecs('');
+      setFactoryName('');
+      setDeliveryAddress('');
+      setRequiredBy('');
       setMsg('Requirement alert sent to nearby Nagpur MIDC sellers.');
       load();
     } catch (err) {
@@ -124,6 +148,10 @@ export function AlertsRfqScreen({ api, role, city, onRequireAuth }: AlertsRfqScr
         quotedPricePaise: Math.round(Number(reactPriceRs) * 100),
         etaMinutes: Number(reactEtaMins),
         message: reactNote.trim() || 'In stock and ready',
+        verifiedQuantity: reactVerifiedQuantity.trim() ? Number(reactVerifiedQuantity) : null,
+        stockCondition: reactCondition,
+        afterHoursAvailable: reactAfterHours,
+        pickupAvailable: reactPickup,
       });
       setReactingAlertId(null);
       setMsg('Reaction sent to buyer.');
@@ -184,6 +212,24 @@ export function AlertsRfqScreen({ api, role, city, onRequireAuth }: AlertsRfqScr
             value={partCode}
             onChangeText={setPartCode}
           />
+          <View style={styles.rowGap}>
+            <TextInput style={[styles.input, styles.halfInput]} placeholder="Manufacturer" value={manufacturer} onChangeText={setManufacturer} />
+            <TextInput style={[styles.input, styles.halfInput]} placeholder="Required quantity" keyboardType="number-pad" value={quantity} onChangeText={setQuantity} />
+          </View>
+          <View style={[styles.rowGap, { flexWrap: 'wrap' }]}>
+            {(['critical', 'high', 'medium'] as const).map((value) => (
+              <Pressable key={value} style={[styles.chip, priority === value && (value === 'critical' ? styles.chipCritical : styles.chipActive)]} onPress={() => {
+                setPriority(value);
+                setUrgency(value === 'medium' ? 'high' : value);
+              }}>
+                <Text style={priority === value ? styles.chipTextActive : styles.chipText}>{value.toUpperCase()}</Text>
+              </Pressable>
+            ))}
+          </View>
+          <TextInput style={styles.input} placeholder="Technical specifications (optional)" value={technicalSpecs} onChangeText={setTechnicalSpecs} />
+          <TextInput style={styles.input} placeholder="Factory name (optional)" value={factoryName} onChangeText={setFactoryName} />
+          <TextInput style={styles.input} placeholder="Delivery address (optional)" value={deliveryAddress} onChangeText={setDeliveryAddress} />
+          <TextInput style={styles.input} placeholder="Required by, e.g. 2026-12-25T18:00 (optional)" value={requiredBy} onChangeText={setRequiredBy} />
           <TextInput
             style={styles.input}
             placeholder="Quantity, specs & delivery notes"
@@ -196,24 +242,6 @@ export function AlertsRfqScreen({ api, role, city, onRequireAuth }: AlertsRfqScr
             value={imageUrl}
             onChangeText={setImageUrl}
           />
-          <View style={styles.rowGap}>
-            <Pressable
-              style={[styles.chip, urgency === 'critical' && styles.chipCritical]}
-              onPress={() => setUrgency('critical')}
-            >
-              <Text style={urgency === 'critical' ? styles.chipTextActive : styles.chipText}>
-                CRITICAL (Line Down)
-              </Text>
-            </Pressable>
-            <Pressable
-              style={[styles.chip, urgency === 'high' && styles.chipActive]}
-              onPress={() => setUrgency('high')}
-            >
-              <Text style={urgency === 'high' ? styles.chipTextActive : styles.chipText}>
-                HIGH (Same Day)
-              </Text>
-            </Pressable>
-          </View>
           <Pressable style={styles.btn} onPress={sendRequirementAlert}>
             <Text style={styles.btnText}>Send Requirement Alert</Text>
           </Pressable>
@@ -246,6 +274,12 @@ export function AlertsRfqScreen({ api, role, city, onRequireAuth }: AlertsRfqScr
             />
           )}
           <Text style={styles.muted}>{a.description}</Text>
+          <Text style={styles.muted}>
+            Qty {a.requiredQuantity ?? 1}{a.manufacturer ? ` · ${a.manufacturer}` : ''}
+            {a.factoryName ? ` · ${a.factoryName}` : ''}
+            {a.requiredBy ? ` · Needed by ${new Date(a.requiredBy).toLocaleString()}` : ''}
+          </Text>
+          {!!a.technicalSpecs && <Text style={styles.muted}>Specs: {a.technicalSpecs}</Text>}
 
           <View style={[styles.rowGap, { flexWrap: 'wrap', marginTop: 8 }]}>
             <Pressable style={styles.secBtn} onPress={() => loadResponses(a.id)}>
@@ -336,6 +370,16 @@ export function AlertsRfqScreen({ api, role, city, onRequireAuth }: AlertsRfqScr
                 value={reactNote}
                 onChangeText={setReactNote}
               />
+              <TextInput style={styles.input} placeholder="Physically verified quantity (optional)" keyboardType="number-pad" value={reactVerifiedQuantity} onChangeText={setReactVerifiedQuantity} />
+              <View style={[styles.rowGap, { flexWrap: 'wrap' }]}>
+                {(['new', 'surplus', 'refurbished', 'used'] as const).map((value) => (
+                  <Pressable key={value} style={[styles.chip, reactCondition === value && styles.chipActive]} onPress={() => setReactCondition(value)}>
+                    <Text style={reactCondition === value ? styles.chipTextActive : styles.chipText}>{value}</Text>
+                  </Pressable>
+                ))}
+                <Pressable style={[styles.chip, reactAfterHours && styles.chipActive]} onPress={() => setReactAfterHours((v) => !v)}><Text style={reactAfterHours ? styles.chipTextActive : styles.chipText}>After-hours</Text></Pressable>
+                <Pressable style={[styles.chip, reactPickup && styles.chipActive]} onPress={() => setReactPickup((v) => !v)}><Text style={reactPickup ? styles.chipTextActive : styles.chipText}>Pickup</Text></Pressable>
+              </View>
               <Pressable style={styles.btn} onPress={() => sendReaction(a.id)}>
                 <Text style={styles.btnText}>Send Reaction</Text>
               </Pressable>
@@ -354,6 +398,14 @@ export function AlertsRfqScreen({ api, role, city, onRequireAuth }: AlertsRfqScr
                         {r.sellerName} • {r.etaMinutes} min ETA • {formatInr(r.quotedPricePaise)}
                       </Text>
                       <Text style={styles.muted}>{r.message}</Text>
+                      {r.verifiedQuantity !== null && r.verifiedQuantity !== undefined && (
+                        <Text style={styles.muted}>
+                          Supplier verified {r.verifiedQuantity} unit(s)
+                          {r.stockCondition ? ` · ${r.stockCondition}` : ''}
+                          {r.afterHoursAvailable ? ' · after-hours' : ''}
+                          {r.pickupAvailable ? ' · pickup' : ''}
+                        </Text>
+                      )}
                     </View>
                     {canRequest && r.status === 'offered' && a.status !== 'accepted' && (
                       <Pressable
@@ -402,6 +454,7 @@ const styles = StyleSheet.create({
     padding: 8,
     marginBottom: 8,
   },
+  halfInput: { flex: 1, minWidth: 120 },
   btn: { backgroundColor: '#ea580c', padding: 10, borderRadius: 4, alignItems: 'center' },
   smallPrimaryBtn: {
     backgroundColor: '#ea580c',

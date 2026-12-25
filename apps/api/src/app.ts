@@ -1,3 +1,4 @@
+import crypto from 'node:crypto';
 import fs from 'node:fs';
 import http from 'node:http';
 import path from 'node:path';
@@ -89,6 +90,9 @@ export async function createFacMartApp(config: AppConfig): Promise<FacMartApp> {
     return {
       status: 'ok',
       service: 'facmart-api',
+      environment: config.nodeEnv,
+      demoMode: config.nodeEnv !== 'production',
+      googleMapsApiKey: config.googleMapsApiKey,
       database: database.dialect,
       pendingJobs: queue.getPendingCount(),
       timestamp: new Date().toISOString(),
@@ -169,10 +173,15 @@ export async function createFacMartApp(config: AppConfig): Promise<FacMartApp> {
         ) {
           res.setHeader(
             'Content-Security-Policy',
-            "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: https:; connect-src 'self';"
+            "default-src 'self'; script-src 'self' https://maps.googleapis.com https://maps.gstatic.com; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com https://maps.googleapis.com; font-src 'self' https://fonts.gstatic.com data:; img-src 'self' data: blob: https://*.googleapis.com https://*.gstatic.com https:; connect-src 'self' https://maps.googleapis.com https://*.googleapis.com;"
           );
-          if (pathname !== '/' && serveStaticFile(res, resolvedWebDist, pathname)) {
-            return;
+          if (pathname !== '/') {
+            const cachePolicy = pathname.startsWith('/assets/')
+              ? 'public, max-age=31536000, immutable'
+              : 'public, max-age=86400';
+            if (serveStaticFile(res, resolvedWebDist, pathname, cachePolicy)) {
+              return;
+            }
           }
           if (serveStaticFile(res, resolvedWebDist, 'index.html', 'no-cache')) {
             return;
@@ -218,14 +227,33 @@ export async function createFacMartApp(config: AppConfig): Promise<FacMartApp> {
       if (
         result &&
         typeof result === 'object' &&
+        'rawBody' in result &&
+        Buffer.isBuffer((result as { rawBody: unknown }).rawBody)
+      ) {
+        const rawRes = result as {
+          status?: number;
+          headers?: Record<string, string>;
+          rawBody: Buffer;
+        };
+        res.statusCode = rawRes.status ?? 200;
+        if (rawRes.headers) {
+          for (const [k, v] of Object.entries(rawRes.headers)) {
+            res.setHeader(k, v);
+          }
+        }
+        res.setHeader('Content-Length', rawRes.rawBody.length);
+        res.end(rawRes.rawBody);
+      } else if (
+        result &&
+        typeof result === 'object' &&
         'status' in result &&
         'body' in result &&
         typeof (result as { status: unknown }).status === 'number'
       ) {
         const shaped = result as { status: number; body: unknown };
-        sendJson(res, shaped.status, shaped.body);
+        sendJson(res, shaped.status, shaped.body, req);
       } else {
-        sendJson(res, 200, result ?? { ok: true });
+        sendJson(res, 200, result ?? { ok: true }, req);
       }
     } catch (err) {
       if (err instanceof HttpError) {
@@ -238,13 +266,24 @@ export async function createFacMartApp(config: AppConfig): Promise<FacMartApp> {
         });
         return;
       }
-      console.error('[facmart-api] unhandled error:', err);
-      sendJson(res, 500, {
-        error: {
-          code: 'INTERNAL_ERROR',
-          message: 'An unexpected server error occurred',
+      const errorRef = crypto.randomUUID().slice(0, 8);
+      console.error(`[facmart-api] unhandled error (${errorRef}):`, err);
+      sendJson(
+        res,
+        500,
+        {
+          error: {
+            code: 'INTERNAL_ERROR',
+            message:
+              config.nodeEnv === 'production'
+                ? `Unexpected server error (ref: ${errorRef})`
+                : err instanceof Error
+                  ? `${err.name}: ${err.message}`
+                  : 'An unexpected server error occurred',
+          },
         },
-      });
+        req
+      );
     }
   };
 
@@ -260,9 +299,11 @@ export async function createFacMartApp(config: AppConfig): Promise<FacMartApp> {
     config,
     queue,
     close: async () => {
-      await new Promise<void>((resolve, reject) => {
-        server.close((err) => (err ? reject(err) : resolve()));
-      });
+      if (server.listening) {
+        await new Promise<void>((resolve, reject) => {
+          server.close((err) => (err ? reject(err) : resolve()));
+        });
+      }
       await database.close();
     },
   };

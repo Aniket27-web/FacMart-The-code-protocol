@@ -7,11 +7,14 @@ import {
   validateOtpVerifyInput,
   validateRegisterInput,
   validateResetPasswordInput,
-  type AuthSession,
-  type FactoryProfile,
-  type SellerProfile,
-  type UserPublic,
-  type UserRole,
+} from '@facmart/shared';
+import type {
+  AuthSession,
+  FactoryProfile,
+  SellerProfile,
+  SellerType,
+  UserPublic,
+  UserRole,
 } from '@facmart/shared';
 import type { AppConfig } from '../../config/env.ts';
 import type { FacMartDatabase } from '../../db/database.ts';
@@ -39,7 +42,7 @@ interface SellerRow {
   id: string;
   user_id: string;
   business_name: string;
-  seller_type: 'local_shop' | 'industrial_supplier';
+  seller_type: SellerType;
   gst_number: string | null;
   address: string;
   city: string;
@@ -694,5 +697,77 @@ export class AuthService {
       user: mapUser(userRow),
       ...(await this.getProfiles(userRow.id, userRow.role)),
     };
+  }
+
+  async updateSellerProfile(
+    auth: AuthUserContext,
+    rawInput: unknown
+  ): Promise<SellerProfile> {
+    if (auth.role !== 'seller' || !auth.sellerId) {
+      throw new HttpError(403, 'FORBIDDEN', 'Seller account required');
+    }
+    if (!rawInput || typeof rawInput !== 'object') {
+      throw new HttpError(400, 'VALIDATION_ERROR', 'Invalid seller profile payload');
+    }
+    const input = rawInput as Record<string, unknown>;
+    const current = await this.database.get<SellerRow>(
+      `SELECT * FROM seller_profiles WHERE id = ?`,
+      [auth.sellerId]
+    );
+    if (!current) {
+      throw new HttpError(404, 'SELLER_PROFILE_MISSING', 'Seller profile not found');
+    }
+
+    const businessName =
+      input.businessName !== undefined ? cleanString(input.businessName, 140) : current.business_name;
+    const address = input.address !== undefined ? cleanString(input.address, 250) : current.address;
+    const city = input.city !== undefined ? cleanString(input.city, 80) : current.city;
+    const pincode = input.pincode !== undefined ? cleanString(input.pincode, 12) : current.pincode;
+    const gstNumber =
+      input.gstNumber !== undefined
+        ? cleanString(input.gstNumber, 20).toUpperCase() || null
+        : current.gst_number;
+    const supportsEmergency =
+      input.supportsEmergency !== undefined
+        ? Boolean(input.supportsEmergency)
+        : Boolean(current.supports_emergency);
+
+    const sellerType =
+      input.sellerType === 'local_shop' ||
+      input.sellerType === 'industrial_supplier' ||
+      input.sellerType === 'repair_shop' ||
+      input.sellerType === 'factory_store'
+        ? input.sellerType
+        : current.seller_type;
+
+    if (businessName.length < 2 || address.length < 5 || city.length < 2 || pincode.length < 4) {
+      throw new HttpError(
+        400,
+        'VALIDATION_ERROR',
+        'Business name, address, city, and valid pincode are required'
+      );
+    }
+
+    await this.database.run(
+      `UPDATE seller_profiles
+       SET business_name = ?, seller_type = ?, gst_number = ?, address = ?, city = ?, pincode = ?, supports_emergency = ?
+       WHERE id = ?`,
+      [
+        businessName,
+        sellerType,
+        gstNumber,
+        address,
+        city,
+        pincode,
+        supportsEmergency ? 1 : 0,
+        auth.sellerId,
+      ]
+    );
+
+    const updated = await this.database.get<SellerRow>(
+      `SELECT * FROM seller_profiles WHERE id = ?`,
+      [auth.sellerId]
+    );
+    return mapSellerProfile(updated!);
   }
 }

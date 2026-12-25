@@ -4,8 +4,10 @@ import type {
   OrderStatus,
   ProductSpecMap,
   SellerType,
+  UpdateDeliveryTrackingInput,
   UserRole,
 } from './types.ts';
+import { isWithinNagpurBounds } from './business.ts';
 
 export type ValidationResult<T> =
   | { valid: true; data: T }
@@ -583,6 +585,13 @@ export interface CreateEmergencyAlertInput {
   lng: number;
   radiusKm: number;
   city: string;
+  manufacturer?: string;
+  requiredQuantity?: number;
+  technicalSpecs?: string;
+  factoryName?: string;
+  deliveryAddress?: string;
+  requiredBy?: string | null;
+  priority?: 'critical' | 'high' | 'medium';
 }
 
 export function validateEmergencyAlertInput(
@@ -604,6 +613,19 @@ export function validateEmergencyAlertInput(
   const lng = Number(input.lng);
   const radiusKm = input.radiusKm === undefined ? 50 : Number(input.radiusKm);
   const city = cleanString(input.city, 80);
+  const manufacturer = cleanString(input.manufacturer, 100);
+  const requiredQuantity = input.requiredQuantity === undefined ? 1 : Number(input.requiredQuantity);
+  const technicalSpecs = cleanString(input.technicalSpecs, 1200);
+  const factoryName = cleanString(input.factoryName, 160);
+  const deliveryAddress = cleanString(input.deliveryAddress, 300);
+  const requiredBy = input.requiredBy == null || input.requiredBy === '' ? null : cleanString(input.requiredBy, 40);
+  const validPriority = input.priority === 'medium' || input.priority === 'high' || input.priority === 'critical';
+  const priority: CreateEmergencyAlertInput['priority'] =
+    input.priority === undefined
+      ? (urgency ?? 'critical')
+      : validPriority
+        ? (input.priority as 'critical' | 'high' | 'medium')
+        : (urgency ?? 'critical');
 
   if (title.length < 4) errors.title = 'Alert title is required';
   if (machineModel.length < 2) errors.machineModel = 'Machine model is required';
@@ -622,6 +644,13 @@ export function validateEmergencyAlertInput(
     errors.radiusKm = 'Radius must be between 1 and 500 km';
   }
   if (city.length < 2) errors.city = 'City is required';
+  if (!Number.isInteger(requiredQuantity) || requiredQuantity < 1 || requiredQuantity > 100000) {
+    errors.requiredQuantity = 'Quantity must be between 1 and 100,000';
+  }
+  if (input.priority !== undefined && !validPriority) errors.priority = 'Priority must be critical, high, or medium';
+  if (requiredBy && !Number.isFinite(Date.parse(requiredBy))) {
+    errors.requiredBy = 'Required delivery time is invalid';
+  }
 
   if (Object.keys(errors).length > 0) return { valid: false, errors };
   return {
@@ -637,6 +666,13 @@ export function validateEmergencyAlertInput(
       lng,
       radiusKm,
       city,
+      manufacturer,
+      requiredQuantity,
+      technicalSpecs,
+      factoryName,
+      deliveryAddress,
+      requiredBy,
+      priority,
     },
   };
 }
@@ -645,6 +681,10 @@ export interface CreateEmergencyResponseInput {
   quotedPricePaise: number;
   etaMinutes: number;
   message: string;
+  verifiedQuantity?: number | null;
+  stockCondition?: 'new' | 'surplus' | 'refurbished' | 'used' | null;
+  afterHoursAvailable?: boolean;
+  pickupAvailable?: boolean;
 }
 
 export function validateEmergencyResponseInput(
@@ -658,6 +698,13 @@ export function validateEmergencyResponseInput(
   const quotedPricePaise = Math.round(Number(input.quotedPricePaise));
   const etaMinutes = Math.floor(Number(input.etaMinutes));
   const message = cleanString(input.message, 800);
+  const verifiedQuantity = input.verifiedQuantity === undefined || input.verifiedQuantity === null
+    ? null
+    : Number(input.verifiedQuantity);
+  const validCondition = ['new', 'surplus', 'refurbished', 'used'].includes(String(input.stockCondition));
+  const stockCondition = validCondition
+    ? input.stockCondition as CreateEmergencyResponseInput['stockCondition']
+    : null;
 
   if (!Number.isFinite(quotedPricePaise) || quotedPricePaise < 100) {
     errors.quotedPricePaise = 'Quoted price must be at least 100 paise';
@@ -666,9 +713,19 @@ export function validateEmergencyResponseInput(
     errors.etaMinutes = 'ETA must be between 5 and 2880 minutes';
   }
   if (message.length < 3) errors.message = 'Response message is required';
+  if (verifiedQuantity !== null && (!Number.isInteger(verifiedQuantity) || verifiedQuantity < 0 || verifiedQuantity > 100000)) {
+    errors.verifiedQuantity = 'Verified quantity must be between 0 and 100,000';
+  }
+  if (input.stockCondition !== undefined && input.stockCondition !== null && !validCondition) {
+    errors.stockCondition = 'Stock condition must be new, surplus, refurbished, or used';
+  }
 
   if (Object.keys(errors).length > 0) return { valid: false, errors };
-  return { valid: true, data: { quotedPricePaise, etaMinutes, message } };
+  return { valid: true, data: {
+    quotedPricePaise, etaMinutes, message, verifiedQuantity, stockCondition,
+    afterHoursAvailable: input.afterHoursAvailable === true,
+    pickupAvailable: input.pickupAvailable === true,
+  } };
 }
 
 export interface CreateAddressInput {
@@ -690,7 +747,7 @@ export function validateAddressInput(raw: unknown): ValidationResult<CreateAddre
 
   const label = cleanString(input.label, 60) || 'Factory Gate';
   const recipientName = cleanString(input.recipientName, 100);
-  const phone = cleanString(input.phone, 20).replace(/[\s-]/g, '');
+  const phone = normalizePhoneNumber(input.phone);
   const addressLine = cleanString(input.addressLine, 300);
   const city = cleanString(input.city, 80) || 'Nagpur';
   const pincode = cleanString(input.pincode, 12);
@@ -718,4 +775,51 @@ export function isValidOrderStatus(status: unknown): status is OrderStatus {
     status === 'delivered' ||
     status === 'cancelled'
   );
+}
+
+export function validateDeliveryTrackingUpdate(
+  raw: unknown
+): ValidationResult<UpdateDeliveryTrackingInput> {
+  if (!raw || typeof raw !== 'object') {
+    return { valid: false, errors: { body: 'Invalid tracking payload' } };
+  }
+  const input = raw as Record<string, unknown>;
+  const errors: Record<string, string> = {};
+
+  const currentLat = Number(input.currentLat);
+  const currentLng = Number(input.currentLng);
+  if (!isWithinNagpurBounds(currentLat, currentLng)) {
+    errors.location = 'Delivery GPS coordinates must lie within Nagpur service bounds (20.85–21.30 N, 78.80–79.28 E)';
+  }
+
+  const out: UpdateDeliveryTrackingInput = { currentLat, currentLng };
+  if (input.driverName !== undefined) {
+    const name = cleanString(input.driverName, 80);
+    if (name.length < 2) errors.driverName = 'Driver name must be at least 2 characters';
+    else out.driverName = name;
+  }
+  if (input.driverPhone !== undefined) {
+    const phone = normalizePhoneNumber(input.driverPhone);
+    if (!PHONE_RE.test(phone)) errors.driverPhone = 'Valid driver phone is required';
+    else out.driverPhone = phone;
+  }
+  if (input.vehicleNumber !== undefined) {
+    const veh = cleanString(input.vehicleNumber, 24).toUpperCase();
+    if (veh.length < 4) errors.vehicleNumber = 'Valid vehicle number is required';
+    else out.vehicleNumber = veh;
+  }
+  if (input.etaMinutes !== undefined) {
+    const eta = Math.floor(Number(input.etaMinutes));
+    if (!Number.isFinite(eta) || eta < 0 || eta > 1440) {
+      errors.etaMinutes = 'ETA must be between 0 and 1440 minutes';
+    } else {
+      out.etaMinutes = eta;
+    }
+  }
+  if (input.trackingNote !== undefined) {
+    out.trackingNote = cleanString(input.trackingNote, 200);
+  }
+
+  if (Object.keys(errors).length > 0) return { valid: false, errors };
+  return { valid: true, data: out };
 }

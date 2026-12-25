@@ -20,17 +20,33 @@ function loadDotEnv(filePath: string): void {
 const moduleDir = import.meta?.dirname ?? process.cwd();
 
 function normalizeCorsOrigin(value: string): string | null {
+  const trimmed = value.trim();
+  if (trimmed === '*') return '*';
   try {
-    return new URL(value.trim()).origin;
+    return new URL(trimmed).origin;
   } catch {
     return null;
   }
 }
 
-// Load backend-specific apps/api/.env first, then cwd .env, then workspace root .env
-loadDotEnv(path.resolve(moduleDir, '../../.env'));
-loadDotEnv(path.resolve(process.cwd(), '.env'));
-loadDotEnv(path.resolve(moduleDir, '../../../../.env'));
+// Load mode-specific env files first (apps/api -> cwd -> workspace root) without overriding explicit env vars
+const isTestRunner = process.env.NODE_ENV === 'test' || Boolean(process.env.NODE_TEST_CONTEXT);
+const runtimeEnv =
+  (process.env.NODE_ENV ?? (isTestRunner ? 'test' : 'development')).trim() || 'development';
+const envDirs = [
+  path.resolve(moduleDir, '../..'),
+  process.cwd(),
+  path.resolve(moduleDir, '../../../..'),
+];
+const envFiles =
+  runtimeEnv === 'test'
+    ? ['.env.test.local', '.env.test']
+    : [`.env.${runtimeEnv}.local`, `.env.${runtimeEnv}`, '.env.local', '.env'];
+for (const dir of envDirs) {
+  for (const file of envFiles) {
+    loadDotEnv(path.resolve(dir, file));
+  }
+}
 
 export interface AppConfig {
   nodeEnv: string;
@@ -51,10 +67,14 @@ export interface AppConfig {
   rateLimitWindowMs: number;
   rateLimitMaxRequests: number;
   authRateLimitMaxRequests: number;
+  googleMapsApiKey: string | null;
 }
 
 export function loadConfig(overrides: Partial<AppConfig> = {}): AppConfig {
-  const nodeEnv = overrides.nodeEnv ?? process.env.NODE_ENV ?? 'development';
+  const nodeEnv =
+    overrides.nodeEnv ??
+    process.env.NODE_ENV ??
+    (process.env.NODE_TEST_CONTEXT ? 'test' : 'development');
   const authTokenSecret =
     overrides.authTokenSecret ??
     process.env.AUTH_TOKEN_SECRET ??
@@ -74,6 +94,10 @@ export function loadConfig(overrides: Partial<AppConfig> = {}): AppConfig {
       new Set([
         ...(process.env.CORS_ORIGINS ??
           'http://localhost:5173,http://127.0.0.1:5173,http://localhost:8081')
+          .split(',')
+          .map(normalizeCorsOrigin)
+          .filter((origin): origin is string => origin !== null),
+        ...(process.env.FRONTEND_URL ?? '')
           .split(',')
           .map(normalizeCorsOrigin)
           .filter((origin): origin is string => origin !== null),
@@ -98,6 +122,17 @@ export function loadConfig(overrides: Partial<AppConfig> = {}): AppConfig {
   }
 
   const isVercel = process.env.VERCEL === '1';
+  const rawGoogleMapsKey = (
+    process.env.GOOGLE_MAPS_API_KEY ??
+    process.env.VITE_GOOGLE_MAPS_API_KEY ??
+    ''
+  ).trim();
+  const googleMapsApiKey =
+    overrides.googleMapsApiKey !== undefined
+      ? overrides.googleMapsApiKey
+      : rawGoogleMapsKey.length > 0
+        ? rawGoogleMapsKey
+        : null;
 
   return {
     nodeEnv,
@@ -107,7 +142,9 @@ export function loadConfig(overrides: Partial<AppConfig> = {}): AppConfig {
     databaseUrl:
       overrides.databaseUrl !== undefined
         ? overrides.databaseUrl
-        : process.env.DATABASE_URL?.trim() || null,
+        : overrides.databasePath !== undefined
+          ? null
+          : process.env.DATABASE_URL?.trim() || null,
     databaseSsl: overrides.databaseSsl ?? process.env.DATABASE_SSL === 'true',
     databasePath:
       overrides.databasePath ??
@@ -132,5 +169,6 @@ export function loadConfig(overrides: Partial<AppConfig> = {}): AppConfig {
       overrides.rateLimitMaxRequests ?? Number(process.env.RATE_LIMIT_MAX_REQUESTS ?? 120),
     authRateLimitMaxRequests:
       overrides.authRateLimitMaxRequests ?? Number(process.env.AUTH_RATE_LIMIT_MAX_REQUESTS ?? 20),
+    googleMapsApiKey,
   };
 }

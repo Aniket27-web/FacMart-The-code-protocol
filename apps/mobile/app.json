@@ -4,6 +4,8 @@
     "slug": "facmart",
     "version": "0.1.0",
     "orientation": "portrait",
+    "newArchEnabled": true,
+    "jsEngine": "hermes",
     "icon": "./assets/facmart-logo.png",
     "userInterfaceStyle": "light",
     "ios": {

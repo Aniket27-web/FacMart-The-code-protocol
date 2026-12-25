@@ -7,6 +7,7 @@ import { FacMartApiClient } from '@facmart/shared';
 import { createFacMartApp, type FacMartApp } from './app.ts';
 import { loadConfig } from './config/env.ts';
 import { toPgSql } from './db/database.ts';
+import { bootstrapDatabase } from './db/masterCatalog.ts';
 import { seedDevelopmentDatabase } from './db/seedData.ts';
 import { signPaymentIntent } from './security/crypto.ts';
 
@@ -166,6 +167,8 @@ describe('FacMart API integration & security tests', () => {
     assert.ok(search.items.length >= 1);
     assert.ok(search.total >= 1);
     assert.ok((search.items[0]?.offerCount ?? 0) >= 1);
+    assert.ok(search.items[0]?.lowestListingId);
+    assert.ok((search.items[0]?.lowestMinOrderQty ?? 0) >= 1);
     assert.ok(search.items[0]?.imageUrl?.startsWith('/parts/'));
     assert.ok(search.items[0]?.location?.includes('Nagpur'));
 
@@ -201,6 +204,29 @@ describe('FacMart API integration & security tests', () => {
     });
     assert.ok(nearby.items.length >= 2);
     assert.ok(nearby.items.every((s) => s.distanceKm <= 30));
+
+    // Buyer quick-add from catalog lowestListingId + save/delete delivery address with 10-digit phone normalization
+    const custSession = await anon.login({ email: 'customer@facmart.in', password: 'Demo@1234' });
+    const custClient = clientFor(custSession.accessToken);
+    const addedCart = await custClient.addToCart({
+      listingId: search.items[0]!.lowestListingId!,
+      quantity: search.items[0]!.lowestMinOrderQty ?? 1,
+    });
+    assert.ok(addedCart.items.length >= 1);
+    const createdAddr = await custClient.createAddress({
+      label: 'MIHAN Annex Gate',
+      recipientName: 'Rohan Patil',
+      phone: '9876501122',
+      addressLine: 'Sector 8, MIHAN SEZ, Nagpur',
+      city: 'Nagpur',
+      pincode: '441108',
+      isDefault: false,
+    });
+    assert.equal(createdAddr.address.phone, '+919876501122');
+    const addrList = await custClient.listAddresses();
+    assert.ok(addrList.items.some((a) => a.id === createdAddr.address.id));
+    await custClient.deleteAddress(createdAddr.address.id);
+    await custClient.removeCartItem(addedCart.items[0]!.id);
   });
 
   it('prevents payment verification bypass, blocks cross-customer/seller access, and stops concurrent overselling', async () => {
@@ -303,12 +329,40 @@ describe('FacMart API integration & security tests', () => {
     assert.equal(paidPayload.orders[0]?.status, 'confirmed');
     assert.equal(paidPayload.orders[0]?.paymentStatus, 'paid');
 
-    // Customer 1 can view generated Tax Invoice; Customer 2 is blocked (403)
+    // Customer 1 can view generated Tax Invoice & download real PDF; Customer 2 is blocked (403)
     const inv = await cust1.getOrderInvoice(order.id);
     assert.equal(inv.invoice.invoiceNumber, `INV-${order.orderNumber}`);
     assert.equal(inv.invoice.cgstPaise + inv.invoice.sgstPaise, inv.invoice.gstPaise);
+    const pdfBlob = await cust1.downloadInvoicePdfBlob(order.id);
+    const pdfBytes = new Uint8Array(await pdfBlob.arrayBuffer());
+    const pdfHeader = new TextDecoder().decode(pdfBytes.slice(0, 8));
+    assert.ok(pdfHeader.startsWith('%PDF-1.4'));
+    const dlTok = await cust1.getInvoicePdfToken(order.id);
+    assert.ok(dlTok.token.length > 20 && dlTok.expiresInSeconds === 120);
+    const dlRes = await fetch(cust1.getInvoicePdfUrl(order.id, dlTok.token));
+    assert.equal(dlRes.status, 200);
+    assert.equal(dlRes.headers.get('content-type'), 'application/pdf');
+    const dlHeader = new TextDecoder().decode(new Uint8Array(await dlRes.arrayBuffer()).slice(0, 8));
+    assert.ok(dlHeader.startsWith('%PDF-1.4'));
     await assert.rejects(
       () => cust2.getOrderInvoice(order.id),
+      (err: any) => err.status === 403 && err.code === 'FORBIDDEN'
+    );
+    await assert.rejects(
+      () => cust2.getInvoicePdfToken(order.id),
+      (err: any) => err.status === 403 && err.code === 'FORBIDDEN'
+    );
+
+    // Seller can update store profile settings; Buyer is blocked (403)
+    const origBusinessName = supplierSession.sellerProfile?.businessName ?? 'MIDC Bearing & Pneumatics Supply';
+    const updatedSeller = await supplierClient.updateSellerProfile({
+      businessName: `${origBusinessName} Hub`,
+      supportsEmergency: true,
+    });
+    assert.equal(updatedSeller.sellerProfile.businessName, `${origBusinessName} Hub`);
+    await supplierClient.updateSellerProfile({ businessName: origBusinessName });
+    await assert.rejects(
+      () => cust1.updateSellerProfile({ businessName: 'Unauthorized Store' }),
       (err: any) => err.status === 403 && err.code === 'FORBIDDEN'
     );
 
@@ -330,6 +384,38 @@ describe('FacMart API integration & security tests', () => {
       () => localShop.updateOrderStatus(order.id, 'packed'),
       (err: any) => err.status === 403 && err.code === 'FORBIDDEN'
     );
+
+    // Live Nagpur delivery tracking: buyer can track, cross-buyer/buyer-GPS-update blocked, outside-Nagpur GPS rejected
+    const trk = await cust1.getOrderTracking(order.id);
+    assert.ok(trk.tracking.currentLat >= 20.85 && trk.tracking.currentLat <= 21.3);
+    assert.ok(trk.tracking.currentLng >= 78.8 && trk.tracking.currentLng <= 79.28);
+    assert.ok((trk.tracking.distanceKm ?? 0) > 0);
+    assert.ok(Boolean(trk.tracking.estimatedArrivalAt));
+    await assert.rejects(
+      () => cust2.getOrderTracking(order.id),
+      (err: any) => err.status === 403 && err.code === 'FORBIDDEN'
+    );
+    await assert.rejects(
+      () => cust1.updateOrderTracking(order.id, { currentLat: 21.1, currentLng: 79.0 }),
+      (err: any) => err.status === 403 && err.code === 'FORBIDDEN'
+    );
+    await assert.rejects(
+      () => supplierClient.updateOrderTracking(order.id, { currentLat: 19.076, currentLng: 72.877 }),
+      (err: any) => err.status === 400 && err.code === 'VALIDATION_ERROR'
+    );
+    const farTrk = await supplierClient.updateOrderTracking(order.id, {
+      currentLat: 21.2314,
+      currentLng: 78.9182,
+      trackingNote: 'Departing Kalmeshwar corridor',
+    });
+    const nearTrk = await supplierClient.updateOrderTracking(order.id, {
+      currentLat: 21.0668,
+      currentLng: 79.0558,
+      trackingNote: 'At Chinchbhavan Wardha Rd approaching MIHAN',
+    });
+    assert.ok((farTrk.tracking.distanceKm ?? 0) > (nearTrk.tracking.distanceKm ?? 0));
+    assert.ok(farTrk.tracking.etaMinutes > nearTrk.tracking.etaMinutes);
+    assert.equal(nearTrk.tracking.currentLat, 21.0668);
 
     // Concurrent race test: stock on raceListing is now 7. Both buyers add 5, race checkout -> only ONE can succeed!
     await cust1.addToCart({ listingId: raceListing.id, quantity: 5 });
@@ -504,10 +590,22 @@ describe('FacMart API integration & security tests', () => {
       lng: 78.9835,
       radiusKm: 60,
       city: 'Nagpur',
+      manufacturer: 'Fenner',
+      requiredQuantity: 2,
+      technicalSpecs: 'SPB profile, 2120 mm pitch length',
+      factoryName: 'Hingna Components Unit 2',
+      deliveryAddress: 'Plot E-18, Hingna MIDC',
+      requiredBy: '2027-02-15T10:00:00.000Z',
+      priority: 'critical',
     });
+    assert.equal(buyerAlert.requiredQuantity, 2);
+    assert.equal(buyerAlert.manufacturer, 'Fenner');
 
     const sellerVisible = await localSellerClient.listEmergencyAlerts();
-    assert.ok(sellerVisible.items.some((a) => a.id === buyerAlert.id));
+    const buyerVisibleAlert = sellerVisible.items.find((a) => a.id === buyerAlert.id);
+    assert.ok(buyerVisibleAlert);
+    assert.equal(buyerVisibleAlert.deliveryAddress, '');
+    assert.equal(buyerVisibleAlert.requiredQuantity, 2);
 
     const { response: sellerReaction } = await localSellerClient.respondEmergencyAlert(
       buyerAlert.id,
@@ -515,17 +613,27 @@ describe('FacMart API integration & security tests', () => {
         quotedPricePaise: 72000,
         etaMinutes: 25,
         message: '2 belts in stock at Hingna counter, rider ready',
+        verifiedQuantity: 2,
+        stockCondition: 'new',
+        afterHoursAvailable: true,
+        pickupAvailable: true,
       }
     );
     assert.equal(sellerReaction.etaMinutes, 25);
+    assert.equal(sellerReaction.verifiedQuantity, 2);
+    assert.equal(sellerReaction.afterHoursAvailable, true);
 
     const buyerReactions = await buyerClient.listEmergencyResponses(buyerAlert.id);
     assert.equal(buyerReactions.items.length, 1);
+    assert.equal(buyerReactions.items[0]?.sellerPhone, undefined);
+    assert.equal(buyerReactions.items[0]?.verifiedQuantity, 2);
     const acceptedBuyerAlert = await buyerClient.acceptEmergencyResponse(
       buyerAlert.id,
       sellerReaction.id
     );
     assert.equal(acceptedBuyerAlert.alert.status, 'accepted');
+    const acceptedReactions = await buyerClient.listEmergencyResponses(buyerAlert.id);
+    assert.ok(acceptedReactions.items[0]?.sellerPhone);
 
     await new Promise((r) => setTimeout(r, 20));
     const supNotifs = await supplier.listNotifications();
@@ -626,6 +734,10 @@ describe('FacMart API integration & security tests', () => {
 
     try {
       const prodClient = new FacMartApiClient({ baseUrl: prodUrl });
+      const prodHealth = await prodClient.health();
+      assert.equal(prodHealth.environment, 'production');
+      assert.equal(prodHealth.demoMode, false);
+
       const login = await prodClient.login({ email: 'customer@facmart.in', password: 'Demo@1234' });
       const authed = new FacMartApiClient({
         baseUrl: prodUrl,
@@ -637,6 +749,42 @@ describe('FacMart API integration & security tests', () => {
       );
     } finally {
       await prodApp.close();
+    }
+
+    // Production bootstrap seeds master CSV catalog only, with zero demo accounts (and respects AUTO_SEED=false)
+    const cleanProdApp = await createFacMartApp(
+      loadConfig({
+        nodeEnv: 'production',
+        port: 0,
+        databasePath: ':memory:',
+        authTokenSecret: 'a'.repeat(32),
+        refreshTokenSecret: 'b'.repeat(32),
+        paymentWebhookSecret: 'c'.repeat(32),
+        corsOrigins: ['https://facmart.in'],
+      })
+    );
+    try {
+      await bootstrapDatabase(cleanProdApp.database, 'production', 'false');
+      const beforeProducts = await cleanProdApp.database.get<{ cnt: number }>('SELECT COUNT(*) AS cnt FROM products');
+      assert.equal(Number(beforeProducts?.cnt ?? 0), 0);
+
+      await bootstrapDatabase(cleanProdApp.database, 'production', 'true');
+      const afterProducts = await cleanProdApp.database.get<{ cnt: number }>('SELECT COUNT(*) AS cnt FROM products');
+      const afterListings = await cleanProdApp.database.get<{ cnt: number }>('SELECT COUNT(*) AS cnt FROM seller_listings');
+      const activeUsers = await cleanProdApp.database.get<{ cnt: number }>('SELECT COUNT(*) AS cnt FROM users WHERE is_active = 1');
+      assert.equal(Number(afterProducts?.cnt ?? 0), 514);
+      assert.equal(Number(afterListings?.cnt ?? 0), 514);
+      assert.equal(Number(activeUsers?.cnt ?? 0), 0);
+
+      // Even if listings are deleted (simulating a DB with existing users & products but 0 offers) and run in dev, bootstrapDatabase backfills all 514 offers
+      await cleanProdApp.database.run('DELETE FROM seller_listings');
+      await bootstrapDatabase(cleanProdApp.database, 'development', 'true');
+      const backfilledListings = await cleanProdApp.database.get<{ cnt: number }>(
+        'SELECT COUNT(*) AS cnt FROM seller_listings'
+      );
+      assert.equal(Number(backfilledListings?.cnt ?? 0), 514);
+    } finally {
+      await cleanProdApp.close();
     }
   });
 

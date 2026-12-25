@@ -3,14 +3,20 @@ import {
   calculateDeliveryFeePaise,
   calculateLinePricing,
   canTransitionOrder,
+  clampToNagpurBounds,
+  estimateNagpurDeliveryEta,
+  interpolateNagpurCoords,
   normalizePagination,
+  resolveNagpurAddressCoords,
   validateAddressInput,
   validateCartItemInput,
   validateCheckoutInput,
+  validateDeliveryTrackingUpdate,
   type BuyerAddress,
   type CartItemView,
   type CartSummary,
   type Order,
+  type OrderDeliveryTracking,
   type OrderInvoice,
   type OrderItem,
   type OrderStatus,
@@ -20,7 +26,7 @@ import {
 import type { AppConfig } from '../../config/env.ts';
 import type { DbClient, FacMartDatabase } from '../../db/database.ts';
 import { HttpError, type AuthUserContext } from '../../http/router.ts';
-import { verifyPaymentSignature } from '../../security/crypto.ts';
+import { signToken, verifyPaymentSignature, verifyToken } from '../../security/crypto.ts';
 import type { NotificationService } from '../notifications/notificationService.ts';
 
 interface CartJoinedRow {
@@ -753,6 +759,32 @@ export class OrderService {
         await this.restoreOrderStock(orderId, tx);
       }
 
+      const existingDelivery = await tx.get<{
+        origin_lat: number;
+        origin_lng: number;
+        dest_lat: number;
+        dest_lng: number;
+      }>(
+        `SELECT origin_lat, origin_lng, dest_lat, dest_lng FROM order_deliveries WHERE order_id = ?`,
+        [orderId]
+      );
+      if (existingDelivery) {
+        const step = this.deliveryStepForStatus(nextStatus);
+        const dest = { lat: Number(existingDelivery.dest_lat), lng: Number(existingDelivery.dest_lng) };
+        const nextPos = interpolateNagpurCoords(
+          { lat: Number(existingDelivery.origin_lat), lng: Number(existingDelivery.origin_lng) },
+          dest,
+          step.progress
+        );
+        const eta = estimateNagpurDeliveryEta(nextPos, dest, nextStatus);
+        await tx.run(
+          `UPDATE order_deliveries
+           SET current_lat = ?, current_lng = ?, eta_minutes = ?, tracking_note = ?, updated_at = ?
+           WHERE order_id = ?`,
+          [nextPos.lat, nextPos.lng, eta.etaMinutes, step.note, now, orderId]
+        );
+      }
+
       const refreshed = await this.fetchOrderRows(`o.id = ?`, [orderId], '', tx);
       return {
         order: (await this.hydrateOrders(refreshed, tx))[0]!,
@@ -930,6 +962,283 @@ export class OrderService {
       deliveryFeePaise: Number(row.delivery_fee_paise),
       totalPaise: Number(row.total_paise),
       items: hydrated.items,
+    };
+  }
+
+  // --- Nagpur Live Delivery Tracking ---
+
+  private deliveryStepForStatus(status: OrderStatus): {
+    progress: number;
+    etaMinutes: number;
+    note: string;
+  } {
+    switch (status) {
+      case 'pending_payment':
+        return { progress: 0.05, etaMinutes: 55, note: 'Awaiting payment confirmation at Nagpur store' };
+      case 'confirmed':
+        return { progress: 0.15, etaMinutes: 45, note: 'Rider assigned at Nagpur MIDC dispatch hub' };
+      case 'packed':
+        return { progress: 0.35, etaMinutes: 30, note: 'Spare parts packed — departing Nagpur hub' };
+      case 'shipped':
+        return { progress: 0.68, etaMinutes: 16, note: 'In transit on Nagpur MIDC delivery corridor' };
+      case 'delivered':
+        return { progress: 1, etaMinutes: 0, note: 'Delivered to Nagpur factory / buyer gate' };
+      case 'cancelled':
+        return { progress: 0, etaMinutes: 0, note: 'Order cancelled' };
+    }
+  }
+
+  private async ensureOrderDelivery(
+    orderId: string,
+    db: DbClient = this.database
+  ): Promise<OrderDeliveryTracking> {
+    const row = await db.get<{
+      id: string;
+      order_number: string;
+      status: OrderStatus;
+      shipping_address: string;
+      shipping_city: string;
+      shipping_pincode: string;
+      seller_name: string;
+      seller_lat: number;
+      seller_lng: number;
+      driver_name: string | null;
+      driver_phone: string | null;
+      vehicle_number: string | null;
+      origin_lat: number | null;
+      origin_lng: number | null;
+      dest_lat: number | null;
+      dest_lng: number | null;
+      current_lat: number | null;
+      current_lng: number | null;
+      eta_minutes: number | null;
+      tracking_note: string | null;
+      delivery_updated_at: string | null;
+    }>(
+      `SELECT o.id, o.order_number, o.status, o.shipping_address, o.shipping_city, o.shipping_pincode,
+              sp.business_name AS seller_name, sp.lat AS seller_lat, sp.lng AS seller_lng,
+              od.driver_name, od.driver_phone, od.vehicle_number,
+              od.origin_lat, od.origin_lng, od.dest_lat, od.dest_lng,
+              od.current_lat, od.current_lng, od.eta_minutes, od.tracking_note,
+              od.updated_at AS delivery_updated_at
+       FROM orders o
+       JOIN seller_profiles sp ON sp.id = o.seller_id
+       LEFT JOIN order_deliveries od ON od.order_id = o.id
+       WHERE o.id = ?`,
+      [orderId]
+    );
+
+    if (!row) {
+      throw new HttpError(404, 'ORDER_NOT_FOUND', 'Order not found');
+    }
+
+    if (row.driver_name && row.current_lat !== null && row.current_lng !== null) {
+      const origin = clampToNagpurBounds(Number(row.origin_lat), Number(row.origin_lng));
+      const dest = clampToNagpurBounds(Number(row.dest_lat), Number(row.dest_lng));
+      const current = clampToNagpurBounds(Number(row.current_lat), Number(row.current_lng));
+      const computed = estimateNagpurDeliveryEta(current, dest, row.status);
+      const etaMinutes =
+        row.eta_minutes !== null && row.status !== 'delivered' && row.status !== 'cancelled'
+          ? Number(row.eta_minutes)
+          : computed.etaMinutes;
+      return {
+        orderId: row.id,
+        orderNumber: row.order_number,
+        status: row.status,
+        sellerName: row.seller_name,
+        shippingAddress: row.shipping_address,
+        shippingCity: row.shipping_city,
+        driverName: row.driver_name,
+        driverPhone: row.driver_phone!,
+        vehicleNumber: row.vehicle_number!,
+        originLat: origin.lat,
+        originLng: origin.lng,
+        destLat: dest.lat,
+        destLng: dest.lng,
+        currentLat: current.lat,
+        currentLng: current.lng,
+        distanceKm: computed.distanceKm,
+        etaMinutes,
+        estimatedArrivalAt: new Date(Date.now() + etaMinutes * 60_000).toISOString(),
+        trackingNote: row.tracking_note ?? '',
+        updatedAt: row.delivery_updated_at ?? new Date().toISOString(),
+      };
+    }
+
+    const origin = clampToNagpurBounds(Number(row.seller_lat), Number(row.seller_lng));
+    const dest = resolveNagpurAddressCoords(row.shipping_address, row.shipping_pincode);
+    const step = this.deliveryStepForStatus(row.status);
+    const current = interpolateNagpurCoords(origin, dest, step.progress);
+    const computedEta = estimateNagpurDeliveryEta(current, dest, row.status);
+
+    const riders = [
+      { name: 'Rajesh Meshram', phone: '+919822401101', vehicle: 'MH-31-FM-4021' },
+      { name: 'Sunil Waghmare', phone: '+919823402202', vehicle: 'MH-31-FM-7814' },
+      { name: 'Prakash Dhurve', phone: '+919821403303', vehicle: 'MH-40-FM-2295' },
+    ];
+    const riderIdx =
+      row.order_number.split('').reduce((acc, ch) => acc + ch.charCodeAt(0), 0) % riders.length;
+    const rider = riders[riderIdx]!;
+    const now = new Date().toISOString();
+
+    await db.run(
+      `INSERT INTO order_deliveries (
+        order_id, driver_name, driver_phone, vehicle_number,
+        origin_lat, origin_lng, dest_lat, dest_lng,
+        current_lat, current_lng, eta_minutes, tracking_note, updated_at
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+      ON CONFLICT (order_id) DO NOTHING`,
+      [
+        row.id,
+        rider.name,
+        rider.phone,
+        rider.vehicle,
+        origin.lat,
+        origin.lng,
+        dest.lat,
+        dest.lng,
+        current.lat,
+        current.lng,
+        computedEta.etaMinutes,
+        step.note,
+        now,
+      ]
+    );
+
+    return {
+      orderId: row.id,
+      orderNumber: row.order_number,
+      status: row.status,
+      sellerName: row.seller_name,
+      shippingAddress: row.shipping_address,
+      shippingCity: row.shipping_city,
+      driverName: rider.name,
+      driverPhone: rider.phone,
+      vehicleNumber: rider.vehicle,
+      originLat: origin.lat,
+      originLng: origin.lng,
+      destLat: dest.lat,
+      destLng: dest.lng,
+      currentLat: current.lat,
+      currentLng: current.lng,
+      distanceKm: computedEta.distanceKm,
+      etaMinutes: computedEta.etaMinutes,
+      estimatedArrivalAt: computedEta.estimatedArrivalAt,
+      trackingNote: step.note,
+      updatedAt: now,
+    };
+  }
+
+  async listLiveDeliveryTracking(auth: AuthUserContext): Promise<OrderDeliveryTracking[]> {
+    const orders = await this.listOrders(auth, { limit: 25, offset: 0 });
+    const out: OrderDeliveryTracking[] = [];
+    for (const order of orders.items) {
+      if (order.status === 'cancelled') continue;
+      out.push(await this.ensureOrderDelivery(order.id));
+    }
+    return out;
+  }
+
+  async getOrderTracking(auth: AuthUserContext, orderId: string): Promise<OrderDeliveryTracking> {
+    const row = await this.database.get<{ buyer_id: string; seller_id: string }>(
+      `SELECT buyer_id, seller_id FROM orders WHERE id = ?`,
+      [orderId]
+    );
+    if (!row) {
+      throw new HttpError(404, 'ORDER_NOT_FOUND', 'Order not found');
+    }
+    const isBuyer = row.buyer_id === auth.userId;
+    const isSeller = auth.role === 'seller' && row.seller_id === auth.sellerId;
+    const isAdmin = auth.role === 'admin';
+    if (!isBuyer && !isSeller && !isAdmin) {
+      throw new HttpError(403, 'FORBIDDEN', 'You do not have permission to track this order');
+    }
+    return this.ensureOrderDelivery(orderId);
+  }
+
+  async updateOrderTracking(
+    auth: AuthUserContext,
+    orderId: string,
+    rawInput: unknown
+  ): Promise<OrderDeliveryTracking> {
+    const row = await this.database.get<{ seller_id: string; status: OrderStatus }>(
+      `SELECT seller_id, status FROM orders WHERE id = ?`,
+      [orderId]
+    );
+    if (!row) {
+      throw new HttpError(404, 'ORDER_NOT_FOUND', 'Order not found');
+    }
+    const isSeller = auth.role === 'seller' && row.seller_id === auth.sellerId;
+    const isAdmin = auth.role === 'admin';
+    if (!isSeller && !isAdmin) {
+      throw new HttpError(
+        403,
+        'FORBIDDEN',
+        'Only the fulfilling seller or admin can update live delivery location'
+      );
+    }
+
+    const validated = validateDeliveryTrackingUpdate(rawInput);
+    if (!validated.valid) {
+      throw new HttpError(400, 'VALIDATION_ERROR', 'Invalid delivery GPS coordinates', validated.errors);
+    }
+    const data = validated.data;
+    const existing = await this.ensureOrderDelivery(orderId);
+    const computedEta = estimateNagpurDeliveryEta(
+      { lat: data.currentLat, lng: data.currentLng },
+      { lat: existing.destLat, lng: existing.destLng },
+      row.status
+    );
+    const now = new Date().toISOString();
+
+    await this.database.run(
+      `UPDATE order_deliveries
+       SET current_lat = ?, current_lng = ?,
+           driver_name = ?, driver_phone = ?, vehicle_number = ?,
+           eta_minutes = ?, tracking_note = ?, updated_at = ?
+       WHERE order_id = ?`,
+      [
+        data.currentLat,
+        data.currentLng,
+        data.driverName ?? existing.driverName,
+        data.driverPhone ?? existing.driverPhone,
+        data.vehicleNumber ?? existing.vehicleNumber,
+        data.etaMinutes ?? computedEta.etaMinutes,
+        data.trackingNote ?? existing.trackingNote,
+        now,
+        orderId,
+      ]
+    );
+
+    return this.ensureOrderDelivery(orderId);
+  }
+
+  async issueInvoiceDownloadToken(auth: AuthUserContext, orderId: string): Promise<string> {
+    await this.getOrderInvoice(auth, orderId);
+    return signToken(
+      {
+        sub: auth.userId,
+        role: auth.role,
+        sellerId: auth.sellerId,
+        factoryId: auth.factoryId,
+        orderId,
+        typ: 'invoice_dl',
+      },
+      this.config.authTokenSecret,
+      120
+    );
+  }
+
+  verifyInvoiceDownloadToken(token: string, orderId: string): AuthUserContext {
+    const payload = verifyToken(token, this.config.authTokenSecret, 'invoice_dl');
+    if (!payload || payload.orderId !== orderId) {
+      throw new HttpError(401, 'INVALID_TOKEN', 'Invalid or expired invoice download token');
+    }
+    return {
+      userId: payload.sub,
+      role: payload.role,
+      sellerId: payload.sellerId ?? null,
+      factoryId: payload.factoryId ?? null,
     };
   }
 }

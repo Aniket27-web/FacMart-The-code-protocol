@@ -83,10 +83,12 @@ function shutdown(exitCode = 0) {
 }
 
 // Build initial web bundle synchronously so the single server immediately serves Website + API
+const devWebEnv = { ...process.env, VITE_API_BASE_URL: '', VITE_DEV_API_URL: '' };
 const buildRes = spawnSync(npmCmd, ['run', 'build:web'], {
   cwd: rootDir,
   shell: isWin,
   stdio: 'inherit',
+  env: devWebEnv,
 });
 if (buildRes.status !== 0) {
   process.exit(buildRes.status ?? 1);
@@ -113,6 +115,7 @@ const services = [
     command: npmCmd,
     args: ['run', 'dev:api'],
     env: {
+      NODE_ENV: 'development',
       HOST: '0.0.0.0',
       PORT: String(apiPort),
       CORS_ORIGINS: corsOrigins,
@@ -122,7 +125,10 @@ const services = [
     name: 'web-watch',
     command: npmCmd,
     args: ['exec', '--workspace=@facmart/web', '--', 'vite', 'build', '--watch'],
-    env: {},
+    env: {
+      VITE_API_BASE_URL: '',
+      VITE_DEV_API_URL: '',
+    },
   },
   ...(includeMobile
     ? [

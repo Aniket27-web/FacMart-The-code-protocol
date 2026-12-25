@@ -8,6 +8,7 @@ import type {
   InventoryImportSummary,
   NotificationItem,
   Order,
+  OrderDeliveryTracking,
   OrderInvoice,
   OrderStatus,
   PaginatedResult,
@@ -18,6 +19,7 @@ import type {
   RfqRequest,
   SellerListing,
   SellerProfile,
+  UpdateDeliveryTrackingInput,
 } from './types.ts';
 import type {
   CartAddInput,
@@ -55,6 +57,8 @@ export class FacMartApiClient {
   private baseUrl: string;
   private getToken: () => string | null;
   private onUnauthorized?: () => void;
+  private readCache = new Map<string, { expiresAt: number; value: unknown }>();
+  private inFlightGets = new Map<string, Promise<unknown>>();
 
   constructor(config: ApiClientConfig) {
     this.baseUrl = config.baseUrl.replace(/\/+$/, '');
@@ -62,7 +66,15 @@ export class FacMartApiClient {
     this.onUnauthorized = config.onUnauthorized;
   }
 
+  clearCache(): void {
+    this.readCache.clear();
+  }
+
   private async request<T>(path: string, init: RequestInit = {}): Promise<T> {
+    const method = (init.method ?? 'GET').toUpperCase();
+    if (method !== 'GET') {
+      this.readCache.clear();
+    }
     const headers = new Headers(init.headers);
     if (!headers.has('Content-Type') && init.body && !(init.body instanceof FormData)) {
       headers.set('Content-Type', 'application/json');
@@ -91,6 +103,32 @@ export class FacMartApiClient {
     return parsed as T;
   }
 
+  private cachedGet<T>(path: string, ttlMs: number): Promise<T> {
+    const now = Date.now();
+    const cached = this.readCache.get(path);
+    if (cached && cached.expiresAt > now) {
+      return Promise.resolve(cached.value as T);
+    }
+    const pending = this.inFlightGets.get(path);
+    if (pending) {
+      return pending as Promise<T>;
+    }
+    const promise = this.request<T>(path)
+      .then((value) => {
+        if (this.readCache.size > 80) {
+          const oldestKey = this.readCache.keys().next().value;
+          if (oldestKey) this.readCache.delete(oldestKey);
+        }
+        this.readCache.set(path, { expiresAt: Date.now() + ttlMs, value });
+        return value;
+      })
+      .finally(() => {
+        this.inFlightGets.delete(path);
+      });
+    this.inFlightGets.set(path, promise);
+    return promise;
+  }
+
   private query(params: Record<string, string | number | boolean | undefined | null>): string {
     const qs = new URLSearchParams();
     for (const [k, v] of Object.entries(params)) {
@@ -98,6 +136,20 @@ export class FacMartApiClient {
     }
     const str = qs.toString();
     return str ? `?${str}` : '';
+  }
+
+  // Health / runtime capabilities
+  health(): Promise<{
+    status: string;
+    service: string;
+    environment?: string;
+    demoMode?: boolean;
+    googleMapsApiKey?: string | null;
+    database: string;
+    pendingJobs: number;
+    timestamp: string;
+  }> {
+    return this.request('/health');
   }
 
   // Auth
@@ -146,7 +198,7 @@ export class FacMartApiClient {
 
   // Catalog & Part Finder
   getCategories(): Promise<{ items: Category[] }> {
-    return this.request('/api/categories');
+    return this.cachedGet('/api/categories', 5 * 60_000);
   }
 
   searchProducts(params: {
@@ -161,15 +213,27 @@ export class FacMartApiClient {
     radiusKm?: number;
     limit?: number;
     offset?: number;
-  }): Promise<PaginatedResult<Product & { lowestPricePaise: number | null; offerCount: number }>> {
-    return this.request(`/api/products${this.query(params)}`);
+  }): Promise<
+    PaginatedResult<
+      Product & {
+        lowestPricePaise: number | null;
+        lowestListingId?: string | null;
+        lowestMinOrderQty?: number | null;
+        offerCount: number;
+      }
+    >
+  > {
+    return this.cachedGet(`/api/products${this.query(params)}`, 15_000);
   }
 
   getProductDetail(
     productId: string,
     params?: { qty?: number; lat?: number; lng?: number }
   ): Promise<{ product: Product; offers: RankedSellerOffer[] }> {
-    return this.request(`/api/products/${encodeURIComponent(productId)}${this.query(params ?? {})}`);
+    return this.cachedGet(
+      `/api/products/${encodeURIComponent(productId)}${this.query(params ?? {})}`,
+      15_000
+    );
   }
 
   createProduct(input: CreateProductInput): Promise<{ product: Product }> {
@@ -211,6 +275,21 @@ export class FacMartApiClient {
   // Seller Inventory
   getMyListings(): Promise<{ items: Array<SellerListing & { productName: string; sku: string }> }> {
     return this.request('/api/seller/listings');
+  }
+
+  updateSellerProfile(input: {
+    businessName?: string;
+    sellerType?: 'local_shop' | 'industrial_supplier' | 'repair_shop' | 'factory_store';
+    gstNumber?: string | null;
+    address?: string;
+    city?: string;
+    pincode?: string;
+    supportsEmergency?: boolean;
+  }): Promise<{ sellerProfile: SellerProfile }> {
+    return this.request('/api/seller/profile', {
+      method: 'PATCH',
+      body: JSON.stringify(input),
+    });
   }
 
   upsertListing(input: UpsertListingInput): Promise<{ listing: SellerListing }> {
@@ -298,10 +377,57 @@ export class FacMartApiClient {
     return this.request(`/api/orders/${encodeURIComponent(orderId)}/invoice`);
   }
 
+  getInvoicePdfToken(orderId: string): Promise<{ token: string; expiresInSeconds: number }> {
+    return this.request(`/api/orders/${encodeURIComponent(orderId)}/invoice/token`, {
+      method: 'POST',
+    });
+  }
+
+  getInvoicePdfUrl(orderId: string, dlToken?: string): string {
+    const qs = dlToken ? `?dlToken=${encodeURIComponent(dlToken)}` : '';
+    return `${this.baseUrl}/api/orders/${encodeURIComponent(orderId)}/invoice/pdf${qs}`;
+  }
+
+  async downloadInvoicePdfBlob(orderId: string): Promise<Blob> {
+    const headers = new Headers();
+    const token = this.getToken();
+    if (token) headers.set('Authorization', `Bearer ${token}`);
+    const res = await fetch(this.getInvoicePdfUrl(orderId), { headers });
+    if (!res.ok) {
+      let msg = `Failed to download invoice PDF (${res.status})`;
+      try {
+        const err = (await res.json()) as { error?: { message?: string } };
+        if (err.error?.message) msg = err.error.message;
+      } catch {
+        // ignore non-json error body
+      }
+      throw new ApiClientError(res.status, 'PDF_DOWNLOAD_ERROR', msg);
+    }
+    return res.blob();
+  }
+
   updateOrderStatus(orderId: string, status: OrderStatus): Promise<{ order: Order }> {
     return this.request(`/api/orders/${encodeURIComponent(orderId)}/status`, {
       method: 'PATCH',
       body: JSON.stringify({ status }),
+    });
+  }
+
+  listLiveDeliveryTracking(): Promise<{ items: OrderDeliveryTracking[] }> {
+    return this.request('/api/orders/tracking/live');
+  }
+
+  getOrderTracking(orderId: string): Promise<{ tracking: OrderDeliveryTracking }> {
+    return this.request(`/api/orders/${encodeURIComponent(orderId)}/tracking`);
+  }
+
+  updateOrderTracking(
+    orderId: string,
+    input: UpdateDeliveryTrackingInput
+  ): Promise<{ tracking: OrderDeliveryTracking }> {
+    return this.request(`/api/orders/${encodeURIComponent(orderId)}/tracking`, {
+      method: 'PATCH',
+      body: JSON.stringify(input),
     });
   }
 

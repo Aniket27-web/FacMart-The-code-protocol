@@ -253,19 +253,6 @@ export class CatalogService {
     const havingClause = having.join(' AND ');
     const allArgs = [...args, ...havingArgs];
 
-    const countRow = await this.database.get<{ cnt: number | string }>(
-      `SELECT COUNT(*) AS cnt FROM (
-         SELECT p.id
-         FROM products p
-         LEFT JOIN seller_listings l ON l.product_id = p.id
-         LEFT JOIN seller_profiles sp ON sp.id = l.seller_id
-         WHERE ${whereClause}
-         GROUP BY p.id
-         ${havingClause ? `HAVING ${havingClause}` : ''}
-       ) AS sub`,
-      allArgs
-    );
-
     const rows = await this.queryProductSummaries({
       whereClause,
       havingClause: havingClause || undefined,
@@ -274,13 +261,64 @@ export class CatalogService {
       offset,
     });
 
+    let total = offset + rows.length;
+    if (rows.length === limit || offset > 0) {
+      const countRow = await this.database.get<{ cnt: number | string }>(
+        `SELECT COUNT(*) AS cnt FROM (
+           SELECT p.id
+           FROM products p
+           LEFT JOIN seller_listings l ON l.product_id = p.id
+           LEFT JOIN seller_profiles sp ON sp.id = l.seller_id
+           WHERE ${whereClause}
+           GROUP BY p.id
+           ${havingClause ? `HAVING ${havingClause}` : ''}
+         ) AS sub`,
+        allArgs
+      );
+      total = Number(countRow?.cnt ?? rows.length);
+    }
+
+    const lowestByProduct = new Map<string, { id: string; minOrderQty: number }>();
+    if (rows.length > 0) {
+      const productIds = rows.map((r) => r.id);
+      const placeholders = productIds.map(() => '?').join(',');
+      const listingRows = await this.database.all<{
+        id: string;
+        product_id: string;
+        min_order_qty: number;
+      }>(
+        `SELECT l.id, l.product_id, l.min_order_qty
+         FROM seller_listings l
+         JOIN seller_profiles sp ON sp.id = l.seller_id
+         WHERE l.product_id IN (${placeholders})
+           AND l.is_active = 1
+           AND l.stock_qty >= l.min_order_qty
+           AND sp.verification_status = 'verified'
+         ORDER BY l.unit_price_paise ASC, l.updated_at DESC`,
+        productIds
+      );
+      for (const l of listingRows) {
+        if (!lowestByProduct.has(l.product_id)) {
+          lowestByProduct.set(l.product_id, {
+            id: l.id,
+            minOrderQty: Number(l.min_order_qty),
+          });
+        }
+      }
+    }
+
     return {
-      items: rows.map((r) => ({
-        ...mapProduct(r),
-        lowestPricePaise: r.lowest_price_paise !== null ? Number(r.lowest_price_paise) : null,
-        offerCount: Number(r.offer_count ?? 0),
-      })),
-      total: Number(countRow?.cnt ?? 0),
+      items: rows.map((r) => {
+        const best = lowestByProduct.get(r.id);
+        return {
+          ...mapProduct(r),
+          lowestPricePaise: r.lowest_price_paise !== null ? Number(r.lowest_price_paise) : null,
+          lowestListingId: best?.id ?? null,
+          lowestMinOrderQty: best?.minOrderQty ?? null,
+          offerCount: Number(r.offer_count ?? 0),
+        };
+      }),
+      total,
       limit,
       offset,
     };

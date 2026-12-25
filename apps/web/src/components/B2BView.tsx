@@ -41,6 +41,13 @@ export function B2BView({ api, role, categories, city, onRequireAuth }: B2BViewP
   const [emPartCode, setEmPartCode] = useState('');
   const [emDesc, setEmDesc] = useState('');
   const [emUrgency, setEmUrgency] = useState<'high' | 'critical'>('critical');
+  const [emPriority, setEmPriority] = useState<'critical' | 'high' | 'medium'>('critical');
+  const [emQty, setEmQty] = useState('1');
+  const [emManufacturer, setEmManufacturer] = useState('');
+  const [emSpecs, setEmSpecs] = useState('');
+  const [emFactory, setEmFactory] = useState('');
+  const [emAddress, setEmAddress] = useState('');
+  const [emRequiredBy, setEmRequiredBy] = useState('');
   const [emImageUrl, setEmImageUrl] = useState('');
   const [uploadingEmImg, setUploadingEmImg] = useState(false);
 
@@ -54,6 +61,10 @@ export function B2BView({ api, role, categories, city, onRequireAuth }: B2BViewP
   const [emPriceRs, setEmPriceRs] = useState('1500');
   const [emEtaMins, setEmEtaMins] = useState('35');
   const [emRespMsg, setEmRespMsg] = useState('Part in stock, rider ready for immediate dispatch');
+  const [emVerifiedQty, setEmVerifiedQty] = useState('');
+  const [emStockCondition, setEmStockCondition] = useState<'new' | 'surplus' | 'refurbished' | 'used'>('new');
+  const [emAfterHours, setEmAfterHours] = useState(false);
+  const [emPickup, setEmPickup] = useState(false);
   const [surplusCsv, setSurplusCsv] = useState('');
 
   const loadAll = async () => {
@@ -150,6 +161,13 @@ export function B2BView({ api, role, categories, city, onRequireAuth }: B2BViewP
         description: emDesc,
         imageUrl: emImageUrl.trim() || null,
         urgency: emUrgency,
+        priority: emPriority,
+        requiredQuantity: Number(emQty),
+        manufacturer: emManufacturer,
+        technicalSpecs: emSpecs,
+        factoryName: emFactory,
+        deliveryAddress: emAddress,
+        requiredBy: emRequiredBy || null,
         lat: city.lat,
         lng: city.lng,
         radiusKm: 60,
@@ -159,6 +177,12 @@ export function B2BView({ api, role, categories, city, onRequireAuth }: B2BViewP
       setEmMachine('');
       setEmPartCode('');
       setEmDesc('');
+      setEmQty('1');
+      setEmManufacturer('');
+      setEmSpecs('');
+      setEmFactory('');
+      setEmAddress('');
+      setEmRequiredBy('');
       setEmImageUrl('');
       setInfo('Emergency alert broadcasted to nearby suppliers!');
       loadAll();
@@ -231,6 +255,10 @@ export function B2BView({ api, role, categories, city, onRequireAuth }: B2BViewP
         quotedPricePaise: Math.round(Number(emPriceRs) * 100),
         etaMinutes: Number(emEtaMins),
         message: emRespMsg,
+        verifiedQuantity: emVerifiedQty === '' ? null : Number(emVerifiedQty),
+        stockCondition: emStockCondition,
+        afterHoursAvailable: emAfterHours,
+        pickupAvailable: emPickup,
       });
       setActiveRespondAlertId(null);
       setInfo('Emergency response sent.');
@@ -324,22 +352,55 @@ export function B2BView({ api, role, categories, city, onRequireAuth }: B2BViewP
                   />
                 </div>
               </div>
+              <div className="grid-2">
+                <div className="field">
+                  <label>Manufacturer</label>
+                  <input value={emManufacturer} onChange={(e) => setEmManufacturer(e.target.value)} />
+                </div>
+                <div className="field">
+                  <label>Required quantity</label>
+                  <input type="number" min={1} max={100000} required value={emQty} onChange={(e) => setEmQty(e.target.value)} />
+                </div>
+              </div>
               <div className="field">
-                <label>Urgency</label>
+                <label>Priority</label>
                 <select
-                  value={emUrgency}
-                  onChange={(e) => setEmUrgency(e.target.value as 'high' | 'critical')}
+                  value={emPriority}
+                  onChange={(e) => {
+                    const value = e.target.value as 'critical' | 'high' | 'medium';
+                    setEmPriority(value);
+                    setEmUrgency(value === 'medium' ? 'high' : value);
+                  }}
                 >
-                  <option value="critical">CRITICAL (Line Stopped — Immediate)</option>
-                  <option value="high">HIGH (Same-Day Requirement)</option>
+                  <option value="critical">CRITICAL — Production completely stopped</option>
+                  <option value="high">HIGH — Production affected</option>
+                  <option value="medium">MEDIUM — Preventive replacement</option>
                 </select>
+              </div>
+              <div className="grid-2">
+                <div className="field">
+                  <label>Factory name</label>
+                  <input value={emFactory} onChange={(e) => setEmFactory(e.target.value)} />
+                </div>
+                <div className="field">
+                  <label>Required by</label>
+                  <input type="datetime-local" value={emRequiredBy} onChange={(e) => setEmRequiredBy(e.target.value)} />
+                </div>
+              </div>
+              <div className="field">
+                <label>Delivery address</label>
+                <input value={emAddress} onChange={(e) => setEmAddress(e.target.value)} />
+              </div>
+              <div className="field">
+                <label>Technical specifications</label>
+                <textarea rows={2} value={emSpecs} onChange={(e) => setEmSpecs(e.target.value)} />
               </div>
               <div className="field">
                 <label>Requirement Details &amp; Quantity</label>
                 <textarea
                   required
                   rows={2}
-                  placeholder="Quantity needed, specs, and Hingna/Butibori/MIHAN plot details"
+                  placeholder="Additional problem description and MIDC plot details"
                   value={emDesc}
                   onChange={(e) => setEmDesc(e.target.value)}
                 />
@@ -414,6 +475,13 @@ export function B2BView({ api, role, categories, city, onRequireAuth }: B2BViewP
                   />
                 )}
                 <p className="muted">{a.description}</p>
+                <div className="muted">
+                  Qty {a.requiredQuantity ?? 1}
+                  {a.manufacturer ? ` · ${a.manufacturer}` : ''}
+                  {a.factoryName ? ` · ${a.factoryName}` : ''}
+                  {a.requiredBy ? ` · Required by ${new Date(a.requiredBy).toLocaleString()}` : ''}
+                </div>
+                {a.technicalSpecs && <div className="muted">Specs: {a.technicalSpecs}</div>}
                 <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
                   <button
                     type="button"
@@ -521,6 +589,25 @@ export function B2BView({ api, role, categories, city, onRequireAuth }: B2BViewP
                         onChange={(e) => setEmRespMsg(e.target.value)}
                       />
                     </div>
+                    <div className="grid-2">
+                      <div className="field">
+                        <label>Physically verified quantity (optional)</label>
+                        <input type="number" min={0} value={emVerifiedQty} onChange={(e) => setEmVerifiedQty(e.target.value)} />
+                      </div>
+                      <div className="field">
+                        <label>Stock condition</label>
+                        <select value={emStockCondition} onChange={(e) => setEmStockCondition(e.target.value as typeof emStockCondition)}>
+                          <option value="new">New</option>
+                          <option value="surplus">Factory surplus</option>
+                          <option value="refurbished">Refurbished</option>
+                          <option value="used">Used</option>
+                        </select>
+                      </div>
+                    </div>
+                    <div style={{ display: 'flex', gap: 14, marginBottom: 10 }}>
+                      <label className="muted"><input type="checkbox" checked={emAfterHours} onChange={(e) => setEmAfterHours(e.target.checked)} /> Available after hours</label>
+                      <label className="muted"><input type="checkbox" checked={emPickup} onChange={(e) => setEmPickup(e.target.checked)} /> Pickup available</label>
+                    </div>
                     <button type="submit" className="btn btn-primary btn-sm">
                       Send Reaction
                     </button>
@@ -538,6 +625,14 @@ export function B2BView({ api, role, categories, city, onRequireAuth }: B2BViewP
                             <strong>{r.sellerName}</strong> ({r.etaMinutes} min ETA) —{' '}
                             {formatInr(r.quotedPricePaise)}
                             <div className="muted">{r.message}</div>
+                            {r.verifiedQuantity !== null && r.verifiedQuantity !== undefined && (
+                              <div className="muted">
+                                Supplier verified {r.verifiedQuantity} unit(s)
+                                {r.stockCondition ? ` · ${r.stockCondition}` : ''}
+                                {r.afterHoursAvailable ? ' · after-hours' : ''}
+                                {r.pickupAvailable ? ' · pickup' : ''}
+                              </div>
+                            )}
                           </div>
                           {canRequest && r.status === 'offered' && a.status !== 'accepted' && (
                             <button

@@ -1,4 +1,5 @@
 import type http from 'node:http';
+import zlib from 'node:zlib';
 import type { UserRole } from '@facmart/shared';
 
 export class HttpError extends Error {
@@ -116,12 +117,29 @@ export async function parseJsonBody<T = unknown>(
   }
 }
 
-export function sendJson(res: http.ServerResponse, status: number, payload: unknown): void {
+export function sendJson(
+  res: http.ServerResponse,
+  status: number,
+  payload: unknown,
+  req?: http.IncomingMessage
+): void {
   const body = JSON.stringify(payload);
+  const rawBuf = Buffer.from(body, 'utf8');
+  const acceptEncoding = String(req?.headers['accept-encoding'] ?? '');
   res.statusCode = status;
   res.setHeader('Content-Type', 'application/json; charset=utf-8');
-  res.setHeader('Content-Length', Buffer.byteLength(body));
-  res.end(body);
+  res.setHeader('Vary', 'Origin, Accept-Encoding');
+
+  if (rawBuf.length >= 1024 && /\bgzip\b/i.test(acceptEncoding)) {
+    const gz = zlib.gzipSync(rawBuf, { level: 6 });
+    res.setHeader('Content-Encoding', 'gzip');
+    res.setHeader('Content-Length', gz.length);
+    res.end(gz);
+    return;
+  }
+
+  res.setHeader('Content-Length', rawBuf.length);
+  res.end(rawBuf);
 }
 
 export function applySecurityHeaders(

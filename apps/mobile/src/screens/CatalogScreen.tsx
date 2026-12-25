@@ -1,6 +1,7 @@
-import { useEffect, useState } from 'react';
+import { memo, useCallback, useEffect, useState } from 'react';
 import {
   ActivityIndicator,
+  FlatList,
   Image,
   Modal,
   Pressable,
@@ -26,6 +27,7 @@ interface CatalogScreenProps {
   isAuthenticated: boolean;
   onRequireAuth: () => void;
   onCartChanged: () => void;
+  onBuyNow: () => void;
 }
 
 export function CatalogScreen({
@@ -35,11 +37,20 @@ export function CatalogScreen({
   isAuthenticated,
   onRequireAuth,
   onCartChanged,
+  onBuyNow,
 }: CatalogScreenProps) {
   const [query, setQuery] = useState('');
+  const [debouncedQuery, setDebouncedQuery] = useState('');
   const [categoryId, setCategoryId] = useState('');
   const [products, setProducts] = useState<
-    Array<Product & { lowestPricePaise: number | null; offerCount: number }>
+    Array<
+      Product & {
+        lowestPricePaise: number | null;
+        lowestListingId?: string | null;
+        lowestMinOrderQty?: number | null;
+        offerCount: number;
+      }
+    >
   >([]);
   const [loading, setLoading] = useState(false);
   const [selected, setSelected] = useState<{
@@ -50,38 +61,88 @@ export function CatalogScreen({
   const [statusMsg, setStatusMsg] = useState<string | null>(null);
 
   useEffect(() => {
+    const timer = setTimeout(() => setDebouncedQuery(query.trim()), 220);
+    return () => clearTimeout(timer);
+  }, [query]);
+
+  useEffect(() => {
+    let active = true;
     setLoading(true);
     api
-      .searchProducts({ q: query || undefined, categoryId: categoryId || undefined, limit: 25 })
-      .then((res) => setProducts(res.items))
-      .catch(() => {})
-      .finally(() => setLoading(false));
-  }, [api, query, categoryId]);
+      .searchProducts({
+        q: debouncedQuery || undefined,
+        categoryId: categoryId || undefined,
+        limit: 25,
+      })
+      .then((res) => {
+        if (active) setProducts(res.items);
+      })
+      .catch((err) => {
+        if (active) setStatusMsg(`Error loading catalog: ${(err as Error).message}`);
+      })
+      .finally(() => {
+        if (active) setLoading(false);
+      });
+    return () => {
+      active = false;
+    };
+  }, [api, debouncedQuery, categoryId]);
 
-  const openProduct = async (productId: string) => {
-    setStatusMsg(null);
-    const res = await api.getProductDetail(productId, {
-      qty: Math.max(1, Number(qty) || 1),
-      lat: city.lat,
-      lng: city.lng,
-    });
-    setSelected(res);
-  };
+  const openProduct = useCallback(
+    async (productId: string) => {
+      setStatusMsg(null);
+      try {
+        const res = await api.getProductDetail(productId, {
+          qty: Math.max(1, Number(qty) || 1),
+          lat: city.lat,
+          lng: city.lng,
+        });
+        setSelected(res);
+      } catch (err) {
+        setStatusMsg(`Error loading offers: ${(err as Error).message}`);
+      }
+    },
+    [api, qty, city]
+  );
 
-  const addToCart = async (listingId: string) => {
-    if (!isAuthenticated) {
-      setSelected(null);
-      onRequireAuth();
-      return;
-    }
-    try {
-      await api.addToCart({ listingId, quantity: Math.max(1, Number(qty) || 1) });
-      setStatusMsg('Added to cart.');
-      onCartChanged();
-    } catch (err) {
-      setStatusMsg((err as Error).message);
-    }
-  };
+  const addToCart = useCallback(
+    async (listingId: string, quantityOverride?: number) => {
+      if (!isAuthenticated) {
+        setSelected(null);
+        onRequireAuth();
+        return;
+      }
+      const quantity = quantityOverride ?? Math.max(1, Number(qty) || 1);
+      try {
+        await api.addToCart({ listingId, quantity });
+        setStatusMsg(`Added ${quantity} unit(s) to cart.`);
+        onCartChanged();
+      } catch (err) {
+        setStatusMsg((err as Error).message);
+      }
+    },
+    [api, isAuthenticated, onCartChanged, onRequireAuth, qty]
+  );
+
+  const buyItem = useCallback(
+    async (listingId: string, quantityOverride?: number) => {
+      if (!isAuthenticated) {
+        setSelected(null);
+        onRequireAuth();
+        return;
+      }
+      const quantity = quantityOverride ?? Math.max(1, Number(qty) || 1);
+      try {
+        await api.addToCart({ listingId, quantity });
+        onCartChanged();
+        setSelected(null);
+        onBuyNow();
+      } catch (err) {
+        setStatusMsg((err as Error).message);
+      }
+    },
+    [api, isAuthenticated, onBuyNow, onCartChanged, qty]
+  );
 
   return (
     <View style={styles.container}>
@@ -112,35 +173,28 @@ export function CatalogScreen({
         ))}
       </ScrollView>
 
+      {statusMsg && <Text style={styles.status}>{statusMsg}</Text>}
+
       {loading ? (
         <ActivityIndicator size="large" color="#111827" style={{ marginTop: 24 }} />
       ) : (
-        <ScrollView contentContainerStyle={{ paddingBottom: 24 }}>
-          {products.map((p) => (
-            <Pressable key={p.id} style={styles.card} onPress={() => openProduct(p.id)}>
-              <View style={{ flexDirection: 'row', gap: 10 }}>
-                <Image
-                  source={{ uri: resolveAssetUrl(p.imageUrl) }}
-                  style={styles.thumb}
-                  resizeMode="contain"
-                />
-                <View style={{ flex: 1 }}>
-                  <Text style={styles.badge}>
-                    {p.brand} • {p.sku}
-                  </Text>
-                  <Text style={styles.title}>{p.name}</Text>
-                  {p.location ? <Text style={styles.muted}>{p.location}</Text> : null}
-                  <View style={styles.rowBetween}>
-                    <Text style={styles.price}>
-                      {p.lowestPricePaise ? formatInr(p.lowestPricePaise) : 'Check offers'}
-                    </Text>
-                    <Text style={styles.muted}>{p.offerCount} offer(s)</Text>
-                  </View>
-                </View>
-              </View>
-            </Pressable>
-          ))}
-        </ScrollView>
+        <FlatList
+          data={products}
+          keyExtractor={(item) => item.id}
+          initialNumToRender={8}
+          maxToRenderPerBatch={8}
+          windowSize={5}
+          removeClippedSubviews
+          contentContainerStyle={{ paddingBottom: 24 }}
+          renderItem={({ item: p }) => (
+            <CatalogCard
+              item={p}
+              onOpen={openProduct}
+              onAdd={addToCart}
+              onBuy={buyItem}
+            />
+          )}
+        />
       )}
 
       <Modal visible={Boolean(selected)} animationType="slide">
@@ -183,9 +237,14 @@ export function CatalogScreen({
                 </Text>
                 <View style={styles.rowBetween}>
                   <Text style={styles.price}>{formatInr(o.effectiveUnitPricePaise)}</Text>
-                  <Pressable style={styles.primaryBtn} onPress={() => addToCart(o.id)}>
-                    <Text style={styles.primaryBtnText}>Add to Cart</Text>
-                  </Pressable>
+                  <View style={{ flexDirection: 'row', gap: 6 }}>
+                    <Pressable style={styles.secBtn} onPress={() => addToCart(o.id)}>
+                      <Text style={styles.secBtnText}>Add to Cart</Text>
+                    </Pressable>
+                    <Pressable style={styles.primaryBtn} onPress={() => buyItem(o.id)}>
+                      <Text style={styles.primaryBtnText}>Buy Item</Text>
+                    </Pressable>
+                  </View>
                 </View>
               </View>
             ))}
@@ -195,6 +254,68 @@ export function CatalogScreen({
     </View>
   );
 }
+
+type CatalogSummaryItem = Product & {
+  lowestPricePaise: number | null;
+  lowestListingId?: string | null;
+  lowestMinOrderQty?: number | null;
+  offerCount: number;
+};
+
+const CatalogCard = memo(function CatalogCard({
+  item: p,
+  onOpen,
+  onAdd,
+  onBuy,
+}: {
+  item: CatalogSummaryItem;
+  onOpen: (id: string) => void;
+  onAdd: (listingId: string, qty: number) => void;
+  onBuy: (listingId: string, qty: number) => void;
+}) {
+  return (
+    <Pressable style={styles.card} onPress={() => onOpen(p.id)}>
+      <View style={{ flexDirection: 'row', gap: 10 }}>
+        <Image
+          source={{ uri: resolveAssetUrl(p.imageUrl) }}
+          style={styles.thumb}
+          resizeMode="contain"
+        />
+        <View style={{ flex: 1 }}>
+          <Text style={styles.badge}>
+            {p.brand} • {p.sku}
+          </Text>
+          <Text style={styles.title}>{p.name}</Text>
+          {p.location ? <Text style={styles.muted}>{p.location}</Text> : null}
+          <View style={styles.rowBetween}>
+            <View>
+              <Text style={styles.price}>
+                {p.lowestPricePaise ? formatInr(p.lowestPricePaise) : 'Check offers'}
+              </Text>
+              <Text style={styles.muted}>{p.offerCount} offer(s)</Text>
+            </View>
+            {p.lowestListingId && (
+              <View style={{ flexDirection: 'row', gap: 6 }}>
+                <Pressable
+                  style={styles.secBtn}
+                  onPress={() => onAdd(p.lowestListingId!, p.lowestMinOrderQty ?? 1)}
+                >
+                  <Text style={styles.secBtnText}>Add</Text>
+                </Pressable>
+                <Pressable
+                  style={styles.primaryBtn}
+                  onPress={() => onBuy(p.lowestListingId!, p.lowestMinOrderQty ?? 1)}
+                >
+                  <Text style={styles.primaryBtnText}>Buy Item</Text>
+                </Pressable>
+              </View>
+            )}
+          </View>
+        </View>
+      </View>
+    </Pressable>
+  );
+});
 
 const styles = StyleSheet.create({
   container: { flex: 1, padding: 12 },
@@ -264,5 +385,7 @@ const styles = StyleSheet.create({
   sectionTitle: { fontSize: 15, fontWeight: '700', marginVertical: 8 },
   primaryBtn: { backgroundColor: '#ea580c', paddingHorizontal: 12, paddingVertical: 8, borderRadius: 4 },
   primaryBtnText: { fontWeight: '600', color: '#ffffff', fontSize: 12 },
+  secBtn: { borderWidth: 1, borderColor: '#ea580c', paddingHorizontal: 10, paddingVertical: 7, borderRadius: 4 },
+  secBtnText: { fontWeight: '600', color: '#ea580c', fontSize: 12 },
   status: { color: '#166534', fontWeight: '700', marginVertical: 6 },
 });

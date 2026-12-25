@@ -594,3 +594,221 @@ export const ALLOWED_ORDER_TRANSITIONS: Record<OrderStatus, OrderStatus[]> = {
 export function canTransitionOrder(from: OrderStatus, to: OrderStatus): boolean {
   return ALLOWED_ORDER_TRANSITIONS[from].includes(to);
 }
+
+/** Strict bounding box covering Nagpur City, Hingna MIDC, Butibori MIDC, MIHAN SEZ & Kalmeshwar MIDC. */
+export const NAGPUR_MAP_BOUNDS = {
+  minLat: 20.85,
+  maxLat: 21.30,
+  minLng: 78.80,
+  maxLng: 79.28,
+  centerLat: 21.08,
+  centerLng: 79.02,
+} as const;
+
+export const NAGPUR_HUBS: Array<{ name: string; keywords: string[]; lat: number; lng: number }> = [
+  { name: 'Hingna MIDC', keywords: ['hingna', '440016'], lat: 21.1045, lng: 78.9835 },
+  { name: 'Butibori MIDC', keywords: ['butibori', '441122', 'five star'], lat: 20.9318, lng: 78.9994 },
+  { name: 'MIHAN SEZ', keywords: ['mihan', '441108', 'wardha road'], lat: 21.0597, lng: 79.0485 },
+  { name: 'Kalmeshwar MIDC', keywords: ['kalmeshwar', '441501'], lat: 21.2314, lng: 78.9182 },
+  { name: 'Wadi / Amravati Rd', keywords: ['wadi', '440023', 'amravati'], lat: 21.1526, lng: 78.9997 },
+  { name: 'Sitabuldi / Central Nagpur', keywords: ['sitabuldi', 'nagpur', '440012', '440001'], lat: 21.1458, lng: 79.0882 },
+];
+
+export function isWithinNagpurBounds(lat: number, lng: number): boolean {
+  return (
+    Number.isFinite(lat) &&
+    Number.isFinite(lng) &&
+    lat >= NAGPUR_MAP_BOUNDS.minLat &&
+    lat <= NAGPUR_MAP_BOUNDS.maxLat &&
+    lng >= NAGPUR_MAP_BOUNDS.minLng &&
+    lng <= NAGPUR_MAP_BOUNDS.maxLng
+  );
+}
+
+export function clampToNagpurBounds(lat: number, lng: number): GeoPoint {
+  return {
+    lat: Math.min(NAGPUR_MAP_BOUNDS.maxLat, Math.max(NAGPUR_MAP_BOUNDS.minLat, Number.isFinite(lat) ? lat : NAGPUR_MAP_BOUNDS.centerLat)),
+    lng: Math.min(NAGPUR_MAP_BOUNDS.maxLng, Math.max(NAGPUR_MAP_BOUNDS.minLng, Number.isFinite(lng) ? lng : NAGPUR_MAP_BOUNDS.centerLng)),
+  };
+}
+
+export function resolveNagpurAddressCoords(address: string, pincode: string): GeoPoint {
+  const haystack = `${address} ${pincode}`.toLowerCase();
+  const matched = NAGPUR_HUBS.find((hub) => hub.keywords.some((kw) => haystack.includes(kw)));
+  return matched ? { lat: matched.lat, lng: matched.lng } : { lat: 21.1458, lng: 79.0882 };
+}
+
+export function interpolateNagpurCoords(start: GeoPoint, end: GeoPoint, progress: number): GeoPoint {
+  return pointAlongNagpurRoadPath(start, end, progress);
+}
+
+const NAGPUR_ROAD_NODES: Record<string, { lat: number; lng: number; edges: string[] }> = {
+  hingna_midc: { lat: 21.1045, lng: 78.9835, edges: ['hingna_t_point', 'ic_chowk_ring', 'wadi_amravati'] },
+  hingna_t_point: { lat: 21.1196, lng: 79.0138, edges: ['hingna_midc', 'ic_chowk_ring', 'sitabuldi', 'jaitala_ring'] },
+  ic_chowk_ring: { lat: 21.1025, lng: 79.0195, edges: ['hingna_midc', 'hingna_t_point', 'jaitala_ring', 'wadi_amravati'] },
+  jaitala_ring: { lat: 21.0972, lng: 79.0378, edges: ['ic_chowk_ring', 'hingna_t_point', 'airport_wardha'] },
+  wadi_amravati: { lat: 21.1526, lng: 78.9997, edges: ['hingna_midc', 'ic_chowk_ring', 'kalmeshwar_midc', 'sitabuldi'] },
+  kalmeshwar_midc: { lat: 21.2314, lng: 78.9182, edges: ['wadi_amravati', 'mankapur_ring'] },
+  mankapur_ring: { lat: 21.1862, lng: 79.0764, edges: ['kalmeshwar_midc', 'sitabuldi'] },
+  sitabuldi: { lat: 21.1458, lng: 79.0882, edges: ['hingna_t_point', 'wadi_amravati', 'mankapur_ring', 'ajni_wardha'] },
+  ajni_wardha: { lat: 21.1245, lng: 79.0748, edges: ['sitabuldi', 'airport_wardha'] },
+  airport_wardha: { lat: 21.0875, lng: 79.0628, edges: ['jaitala_ring', 'ajni_wardha', 'chinchbhavan_nh44'] },
+  chinchbhavan_nh44: { lat: 21.0668, lng: 79.0558, edges: ['airport_wardha', 'mihan_sez', 'jamtha_nh44'] },
+  mihan_sez: { lat: 21.0597, lng: 79.0485, edges: ['chinchbhavan_nh44', 'jamtha_nh44'] },
+  jamtha_nh44: { lat: 21.0062, lng: 79.0342, edges: ['chinchbhavan_nh44', 'mihan_sez', 'butibori_nh44'] },
+  butibori_nh44: { lat: 20.9428, lng: 79.0124, edges: ['jamtha_nh44', 'butibori_midc'] },
+  butibori_midc: { lat: 20.9318, lng: 78.9994, edges: ['butibori_nh44'] },
+};
+
+function nearestNagpurRoadNode(pt: GeoPoint): string {
+  let bestId = 'sitabuldi';
+  let bestDist = Infinity;
+  for (const [id, node] of Object.entries(NAGPUR_ROAD_NODES)) {
+    const d = calculateDistanceKm(pt, node);
+    if (d < bestDist) {
+      bestDist = d;
+      bestId = id;
+    }
+  }
+  return bestId;
+}
+
+/** Shortest drivable Nagpur corridor polyline using Dijkstra across Nagpur MIDC & Ring/Wardha/Hingna roads. */
+export function findNagpurRoadPath(startRaw: GeoPoint, endRaw: GeoPoint): GeoPoint[] {
+  const start = clampToNagpurBounds(startRaw.lat, startRaw.lng);
+  const end = clampToNagpurBounds(endRaw.lat, endRaw.lng);
+  if (calculateDistanceKm(start, end) < 0.15) return [start, end];
+
+  const startNode = nearestNagpurRoadNode(start);
+  const endNode = nearestNagpurRoadNode(end);
+
+  const dist = new Map<string, number>();
+  const prev = new Map<string, string | null>();
+  const unvisited = new Set(Object.keys(NAGPUR_ROAD_NODES));
+  for (const id of unvisited) {
+    dist.set(id, id === startNode ? 0 : Infinity);
+    prev.set(id, null);
+  }
+
+  while (unvisited.size > 0) {
+    let current: string | null = null;
+    let minVal = Infinity;
+    for (const id of unvisited) {
+      const d = dist.get(id) ?? Infinity;
+      if (d < minVal) {
+        minVal = d;
+        current = id;
+      }
+    }
+    if (!current || current === endNode || minVal === Infinity) break;
+    unvisited.delete(current);
+
+    const node = NAGPUR_ROAD_NODES[current]!;
+    for (const neighbor of node.edges) {
+      if (!unvisited.has(neighbor)) continue;
+      const alt = minVal + calculateDistanceKm(node, NAGPUR_ROAD_NODES[neighbor]!);
+      if (alt < (dist.get(neighbor) ?? Infinity)) {
+        dist.set(neighbor, alt);
+        prev.set(neighbor, current);
+      }
+    }
+  }
+
+  const nodePath: GeoPoint[] = [];
+  let cursor: string | null = endNode;
+  while (cursor) {
+    const n = NAGPUR_ROAD_NODES[cursor]!;
+    nodePath.unshift({ lat: n.lat, lng: n.lng });
+    cursor = prev.get(cursor) ?? null;
+  }
+
+  const rawPoints = [start, ...nodePath, end];
+  const deduped: GeoPoint[] = [];
+  for (const pt of rawPoints) {
+    const last = deduped[deduped.length - 1];
+    if (!last || calculateDistanceKm(last, pt) >= 0.08) {
+      deduped.push(pt);
+    }
+  }
+  return deduped.length >= 2 ? deduped : [start, end];
+}
+
+export function calculatePathDistanceKm(points: GeoPoint[]): number {
+  let total = 0;
+  for (let i = 1; i < points.length; i += 1) {
+    total += calculateDistanceKm(points[i - 1]!, points[i]!);
+  }
+  return Math.round(total * 10) / 10;
+}
+
+export function pointAlongNagpurRoadPath(
+  startRaw: GeoPoint,
+  endRaw: GeoPoint,
+  progress: number
+): GeoPoint {
+  const path = findNagpurRoadPath(startRaw, endRaw);
+  const t = Math.min(1, Math.max(0, progress));
+  if (t <= 0) return path[0]!;
+  if (t >= 1) return path[path.length - 1]!;
+
+  const segLengths: number[] = [];
+  let totalLen = 0;
+  for (let i = 1; i < path.length; i += 1) {
+    const d = calculateDistanceKm(path[i - 1]!, path[i]!);
+    segLengths.push(d);
+    totalLen += d;
+  }
+  if (totalLen <= 0.01) return path[path.length - 1]!;
+
+  let targetDist = totalLen * t;
+  for (let i = 0; i < segLengths.length; i += 1) {
+    const segLen = segLengths[i]!;
+    if (targetDist <= segLen || i === segLengths.length - 1) {
+      const ratio = segLen > 0 ? Math.min(1, targetDist / segLen) : 0;
+      const a = path[i]!;
+      const b = path[i + 1]!;
+      return clampToNagpurBounds(
+        Number((a.lat + (b.lat - a.lat) * ratio).toFixed(5)),
+        Number((a.lng + (b.lng - a.lng) * ratio).toFixed(5))
+      );
+    }
+    targetDist -= segLen;
+  }
+  return path[path.length - 1]!;
+}
+
+/** Calculates shortest Nagpur road distance remaining and arrival time from driver position to destination. */
+export function estimateNagpurDeliveryEta(
+  current: GeoPoint,
+  dest: GeoPoint,
+  status: OrderStatus,
+  nowMs = Date.now()
+): { distanceKm: number; etaMinutes: number; estimatedArrivalAt: string } {
+  if (status === 'delivered' || status === 'cancelled') {
+    return {
+      distanceKm: 0,
+      etaMinutes: 0,
+      estimatedArrivalAt: new Date(nowMs).toISOString(),
+    };
+  }
+  const roadPath = findNagpurRoadPath(current, dest);
+  const distanceKm = Math.max(0.2, calculatePathDistanceKm(roadPath));
+  const prepBuffer =
+    status === 'pending_payment' ? 20 : status === 'confirmed' ? 12 : status === 'packed' ? 6 : 0;
+  // ~28 km/h Nagpur industrial road speed (~2.15 min/km)
+  const travelMinutes = Math.max(2, Math.round(distanceKm * 2.15));
+  const etaMinutes = travelMinutes + prepBuffer;
+  return {
+    distanceKm,
+    etaMinutes,
+    estimatedArrivalAt: new Date(nowMs + etaMinutes * 60_000).toISOString(),
+  };
+}
+
+export function formatArrivalClock(isoString?: string | null, fallbackMinutes = 0): string {
+  const target = isoString
+    ? new Date(isoString)
+    : new Date(Date.now() + Math.max(0, fallbackMinutes) * 60_000);
+  if (Number.isNaN(target.getTime())) return `${fallbackMinutes} min`;
+  return target.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
+}

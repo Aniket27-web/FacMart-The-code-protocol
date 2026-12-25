@@ -1,20 +1,14 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { Suspense, lazy, startTransition, useCallback, useEffect, useMemo, useState } from 'react';
 import type {
   AuthSession,
   CartSummary,
   Category,
   NotificationItem,
 } from '@facmart/shared';
-import { AdminDashboard } from './components/AdminDashboard.tsx';
 import { AuthModal } from './components/AuthModal.tsx';
-import { B2BView } from './components/B2BView.tsx';
-import { CartCheckoutView } from './components/CartCheckoutView.tsx';
 import { CatalogView } from './components/CatalogView.tsx';
+import { ErrorBoundary } from './components/ErrorBoundary.tsx';
 import { Navbar, type ActiveTab } from './components/Navbar.tsx';
-import { OrdersView } from './components/OrdersView.tsx';
-import { PartFinderView } from './components/PartFinderView.tsx';
-import { SellerDashboard } from './components/SellerDashboard.tsx';
-import { SuppliersView } from './components/SuppliersView.tsx';
 import {
   CITY_PRESETS,
   createWebApiClient,
@@ -22,9 +16,34 @@ import {
   saveStoredSession,
 } from './lib/api.ts';
 
+const AdminDashboard = lazy(() =>
+  import('./components/AdminDashboard.tsx').then((m) => ({ default: m.AdminDashboard }))
+);
+const B2BView = lazy(() =>
+  import('./components/B2BView.tsx').then((m) => ({ default: m.B2BView }))
+);
+const CartCheckoutView = lazy(() =>
+  import('./components/CartCheckoutView.tsx').then((m) => ({ default: m.CartCheckoutView }))
+);
+const OrdersView = lazy(() =>
+  import('./components/OrdersView.tsx').then((m) => ({ default: m.OrdersView }))
+);
+const PartFinderView = lazy(() =>
+  import('./components/PartFinderView.tsx').then((m) => ({ default: m.PartFinderView }))
+);
+const SellerDashboard = lazy(() =>
+  import('./components/SellerDashboard.tsx').then((m) => ({ default: m.SellerDashboard }))
+);
+const SuppliersView = lazy(() =>
+  import('./components/SuppliersView.tsx').then((m) => ({ default: m.SuppliersView }))
+);
+
 export function App() {
   const [session, setSession] = useState<AuthSession | null>(() => loadStoredSession());
-  const [activeTab, setActiveTab] = useState<ActiveTab>('catalog');
+  const [activeTab, setActiveTab] = useState<ActiveTab>(() => {
+    const initial = loadStoredSession();
+    return initial?.user.role === 'seller' ? 'seller' : 'catalog';
+  });
   const [searchText, setSearchText] = useState('');
   const [submittedSearch, setSubmittedSearch] = useState('');
   const [selectedProductId, setSelectedProductId] = useState<string | null>(null);
@@ -36,6 +55,9 @@ export function App() {
     unreadCount: number;
   }>({ items: [], unreadCount: 0 });
   const [authModalOpen, setAuthModalOpen] = useState(false);
+  const [demoMode, setDemoMode] = useState<boolean>(import.meta.env.DEV);
+  const [googleMapsApiKey, setGoogleMapsApiKey] = useState<string | null>(null);
+  const [runtimeError, setRuntimeError] = useState<string | null>(null);
 
   const handleLogout = useCallback(() => {
     saveStoredSession(null);
@@ -50,6 +72,37 @@ export function App() {
   const loadCategories = useCallback(() => {
     api.getCategories().then((r) => setCategories(r.items)).catch(() => {});
   }, [api]);
+
+  useEffect(() => {
+    api
+      .health()
+      .then((h) => {
+        if (typeof h.demoMode === 'boolean') setDemoMode(h.demoMode);
+        if (h.googleMapsApiKey) setGoogleMapsApiKey(h.googleMapsApiKey);
+      })
+      .catch((err) => {
+        setRuntimeError(`API connection error: ${(err as Error).message}`);
+      });
+  }, [api]);
+
+  useEffect(() => {
+    const onError = (event: ErrorEvent) => {
+      setRuntimeError(event.error?.message || event.message || 'Unhandled runtime error');
+    };
+    const onRejection = (event: PromiseRejectionEvent) => {
+      const msg =
+        event.reason instanceof Error
+          ? `${event.reason.name}: ${event.reason.message}`
+          : String(event.reason ?? 'Unhandled promise rejection');
+      setRuntimeError(msg);
+    };
+    window.addEventListener('error', onError);
+    window.addEventListener('unhandledrejection', onRejection);
+    return () => {
+      window.removeEventListener('error', onError);
+      window.removeEventListener('unhandledrejection', onRejection);
+    };
+  }, []);
 
   const refreshCart = useCallback(() => {
     if (!session) return;
@@ -74,17 +127,22 @@ export function App() {
     saveStoredSession(nextSession);
     setSession(nextSession);
     setAuthModalOpen(false);
+    setActiveTab(nextSession.user.role === 'seller' ? 'seller' : 'catalog');
   };
+
+  const handleTabChange = useCallback((t: ActiveTab) => {
+    startTransition(() => {
+      setActiveTab(t);
+      if (t !== 'catalog') setSelectedProductId(null);
+    });
+  }, []);
 
   return (
     <div className="app-shell">
       <Navbar
         session={session}
         activeTab={activeTab}
-        onTabChange={(t) => {
-          setActiveTab(t);
-          if (t !== 'catalog') setSelectedProductId(null);
-        }}
+        onTabChange={handleTabChange}
         searchText={searchText}
         onSearchTextChange={setSearchText}
         onSearchSubmit={() => {
@@ -101,20 +159,36 @@ export function App() {
       />
 
       <main className="main-container">
-        {activeTab === 'catalog' && (
-          <CatalogView
-            api={api}
-            categories={categories}
-            searchText={submittedSearch}
-            city={city}
-            selectedProductId={selectedProductId}
-            onSelectProduct={setSelectedProductId}
-            onNavigate={setActiveTab}
-            onCartChanged={refreshCart}
-            onRequireAuth={() => setAuthModalOpen(true)}
-            isAuthenticated={Boolean(session)}
-          />
+        {runtimeError && (
+          <div className="alert alert-error row-between" style={{ marginBottom: 12 }}>
+            <span>
+              <strong>Runtime Error:</strong> {runtimeError}
+            </span>
+            <button
+              type="button"
+              className="btn btn-sm"
+              onClick={() => setRuntimeError(null)}
+            >
+              Dismiss
+            </button>
+          </div>
         )}
+        <ErrorBoundary key={activeTab} fallbackTitle={`Error in ${activeTab} view`}>
+          <Suspense fallback={<div className="card muted">Loading view...</div>}>
+          {activeTab === 'catalog' && (
+            <CatalogView
+              api={api}
+              categories={categories}
+              searchText={submittedSearch}
+              city={city}
+              selectedProductId={selectedProductId}
+              onSelectProduct={setSelectedProductId}
+              onNavigate={handleTabChange}
+              onCartChanged={refreshCart}
+              onRequireAuth={() => setAuthModalOpen(true)}
+              isAuthenticated={Boolean(session)}
+            />
+          )}
 
         {activeTab === 'part-finder' && (
           <PartFinderView
@@ -143,6 +217,7 @@ export function App() {
           <CartCheckoutView
             api={api}
             cart={cart}
+            demoMode={demoMode}
             isAuthenticated={Boolean(session)}
             onRequireAuth={() => setAuthModalOpen(true)}
             onRefreshCart={refreshCart}
@@ -151,8 +226,14 @@ export function App() {
           />
         )}
 
-        {activeTab === 'orders' && session && (
-          <OrdersView api={api} role={session.user.role} />
+        {activeTab === 'orders' && (
+          <OrdersView
+            api={api}
+            role={session?.user.role ?? null}
+            isAuthenticated={Boolean(session)}
+            onRequireAuth={() => setAuthModalOpen(true)}
+            googleMapsApiKey={googleMapsApiKey}
+          />
         )}
 
         {activeTab === 'seller' && session?.user.role === 'seller' && (
@@ -160,6 +241,14 @@ export function App() {
             api={api}
             sellerProfile={session.sellerProfile}
             categories={categories}
+            onProfileUpdated={(updatedProfile) => {
+              setSession((prev) => {
+                if (!prev) return prev;
+                const next = { ...prev, sellerProfile: updatedProfile };
+                saveStoredSession(next);
+                return next;
+              });
+            }}
           />
         )}
 
@@ -198,11 +287,14 @@ export function App() {
             )}
           </div>
         )}
+        </Suspense>
+        </ErrorBoundary>
       </main>
 
       {authModalOpen && (
         <AuthModal
           api={api}
+          demoMode={demoMode}
           onSuccess={handleAuthSuccess}
           onClose={() => setAuthModalOpen(false)}
         />

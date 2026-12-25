@@ -3,6 +3,7 @@ import { ApiClientError, type AuthSession, type FacMartApiClient } from '@facmar
 
 interface AuthModalProps {
   api: FacMartApiClient;
+  demoMode?: boolean;
   onSuccess: (session: AuthSession) => void;
   onClose: () => void;
 }
@@ -12,7 +13,12 @@ const DEMO_ACCOUNTS = [
   { label: 'Seller (Demo)', role: 'seller' as const, email: 'localshop@facmart.in', pass: 'Demo@1234' },
 ];
 
-export function AuthModal({ api, onSuccess, onClose }: AuthModalProps) {
+export function AuthModal({
+  api,
+  demoMode = import.meta.env.DEV,
+  onSuccess,
+  onClose,
+}: AuthModalProps) {
   const [role, setRole] = useState<'customer' | 'seller'>('customer');
   const [screen, setScreen] = useState<'login' | 'register' | 'forgot'>('login');
   const [loginMethod, setLoginMethod] = useState<'password' | 'otp'>('password');
@@ -373,24 +379,26 @@ export function AuthModal({ api, onSuccess, onClose }: AuthModalProps) {
               </form>
             )}
 
-            <div style={{ marginTop: 14, borderTop: '1px solid var(--border-soft)', paddingTop: 12 }}>
-              <div className="muted" style={{ marginBottom: 6 }}>
-                Quick Sign In:
+            {demoMode && (
+              <div style={{ marginTop: 14, borderTop: '1px solid var(--border-soft)', paddingTop: 12 }}>
+                <div className="muted" style={{ marginBottom: 6 }}>
+                  Quick Sign In:
+                </div>
+                <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6 }}>
+                  {DEMO_ACCOUNTS.map((d) => (
+                    <button
+                      key={d.email}
+                      type="button"
+                      className="btn btn-sm"
+                      disabled={busy}
+                      onClick={() => quickLogin(d.email, d.pass)}
+                    >
+                      {d.label}
+                    </button>
+                  ))}
+                </div>
               </div>
-              <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6 }}>
-                {DEMO_ACCOUNTS.map((d) => (
-                  <button
-                    key={d.email}
-                    type="button"
-                    className="btn btn-sm"
-                    disabled={busy}
-                    onClick={() => quickLogin(d.email, d.pass)}
-                  >
-                    {d.label}
-                  </button>
-                ))}
-              </div>
-            </div>
+            )}
           </div>
         )}
 

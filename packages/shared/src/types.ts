@@ -258,6 +258,13 @@ export interface EmergencyAlert {
   distanceKm?: number | null;
   responseCount?: number;
   createdAt: string;
+  manufacturer?: string;
+  requiredQuantity?: number;
+  technicalSpecs?: string;
+  factoryName?: string;
+  deliveryAddress?: string;
+  requiredBy?: string | null;
+  priority?: 'critical' | 'high' | 'medium';
 }
 
 export interface EmergencyResponse {
@@ -273,6 +280,10 @@ export interface EmergencyResponse {
   distanceKm?: number | null;
   status: 'offered' | 'accepted' | 'declined';
   createdAt: string;
+  verifiedQuantity?: number | null;
+  stockCondition?: 'new' | 'surplus' | 'refurbished' | 'used' | null;
+  afterHoursAvailable?: boolean;
+  pickupAvailable?: boolean;
 }
 
 export interface NotificationItem {
@@ -370,6 +381,39 @@ export interface OrderInvoice {
   deliveryFeePaise: number;
   totalPaise: number;
   items: OrderItem[];
+}
+
+export interface OrderDeliveryTracking {
+  orderId: string;
+  orderNumber: string;
+  status: OrderStatus;
+  sellerName: string;
+  shippingAddress: string;
+  shippingCity: string;
+  driverName: string;
+  driverPhone: string;
+  vehicleNumber: string;
+  originLat: number;
+  originLng: number;
+  destLat: number;
+  destLng: number;
+  currentLat: number;
+  currentLng: number;
+  distanceKm?: number;
+  etaMinutes: number;
+  estimatedArrivalAt?: string;
+  trackingNote: string;
+  updatedAt: string;
+}
+
+export interface UpdateDeliveryTrackingInput {
+  currentLat: number;
+  currentLng: number;
+  driverName?: string;
+  driverPhone?: string;
+  vehicleNumber?: string;
+  etaMinutes?: number;
+  trackingNote?: string;
 }
 
 export interface ApiErrorPayload {

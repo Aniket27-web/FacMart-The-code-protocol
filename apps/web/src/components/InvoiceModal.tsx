@@ -1,25 +1,56 @@
-import { formatInr, type OrderInvoice } from '@facmart/shared';
+import { useState } from 'react';
+import { formatInr, type FacMartApiClient, type OrderInvoice } from '@facmart/shared';
+import { triggerInvoicePdfDownload } from '../lib/invoiceDownload.ts';
 
 interface InvoiceModalProps {
+  api?: FacMartApiClient;
   invoice: OrderInvoice;
   onClose: () => void;
 }
 
-export function InvoiceModal({ invoice, onClose }: InvoiceModalProps) {
+export function InvoiceModal({ api, invoice, onClose }: InvoiceModalProps) {
+  const [downloading, setDownloading] = useState(false);
+  const [dlError, setDlError] = useState<string | null>(null);
+
+  const handleDownloadPdf = async () => {
+    if (!api) {
+      window.print();
+      return;
+    }
+    setDlError(null);
+    setDownloading(true);
+    try {
+      await triggerInvoicePdfDownload(api, invoice.orderId, invoice.invoiceNumber);
+    } catch (err) {
+      setDlError((err as Error).message);
+    } finally {
+      setDownloading(false);
+    }
+  };
+
   return (
     <div className="modal-backdrop" role="dialog" aria-modal="true" aria-label="Tax Invoice">
       <div className="modal-panel" style={{ maxWidth: 720 }}>
         <div className="row-between no-print" style={{ marginBottom: 12 }}>
           <strong>Tax Invoice</strong>
           <div style={{ display: 'flex', gap: 8 }}>
-            <button type="button" className="btn btn-primary btn-sm" onClick={() => window.print()}>
-              Print / Save PDF
+            <button
+              type="button"
+              className="btn btn-primary btn-sm"
+              disabled={downloading}
+              onClick={handleDownloadPdf}
+            >
+              {downloading ? 'Preparing PDF...' : 'Download PDF'}
+            </button>
+            <button type="button" className="btn btn-sm" onClick={() => window.print()}>
+              Print
             </button>
             <button type="button" className="btn btn-sm" onClick={onClose}>
               Close
             </button>
           </div>
         </div>
+        {dlError && <div className="alert alert-error no-print">{dlError}</div>}
 
         <div style={{ border: '1px solid #cbd5e1', padding: 16, borderRadius: 4 }}>
           <div className="row-between" style={{ borderBottom: '1px solid #cbd5e1', paddingBottom: 10 }}>

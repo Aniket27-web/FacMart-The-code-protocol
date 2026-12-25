@@ -4,6 +4,7 @@ import { ApiClientError, type AuthSession, type FacMartApiClient } from '@facmar
 
 interface AccountScreenProps {
   api: FacMartApiClient;
+  demoMode?: boolean;
   session: AuthSession | null;
   onLogin: (session: AuthSession) => void;
   onLogout: () => void;
@@ -14,7 +15,13 @@ const DEMO_USERS = [
   { label: 'Seller (Demo)', email: 'localshop@facmart.in', pass: 'Demo@1234' },
 ];
 
-export function AccountScreen({ api, session, onLogin, onLogout }: AccountScreenProps) {
+export function AccountScreen({
+  api,
+  demoMode = false,
+  session,
+  onLogin,
+  onLogout,
+}: AccountScreenProps) {
   const [role, setRole] = useState<'customer' | 'seller'>('customer');
   const [screen, setScreen] = useState<'login' | 'register' | 'forgot'>('login');
   const [loginMethod, setLoginMethod] = useState<'password' | 'otp'>('password');
@@ -356,19 +363,23 @@ export function AccountScreen({ api, session, onLogin, onLogout }: AccountScreen
             </>
           )}
 
-          <Text style={[styles.muted, { marginTop: 14, marginBottom: 6 }]}>Quick Sign In:</Text>
-          <View style={{ flexDirection: 'row', gap: 8 }}>
-            {DEMO_USERS.map((d) => (
-              <Pressable
-                key={d.email}
-                style={styles.demoBtn}
-                disabled={busy}
-                onPress={() => handlePasswordLogin(d.email, d.pass)}
-              >
-                <Text style={styles.demoText}>{d.label}</Text>
-              </Pressable>
-            ))}
-          </View>
+          {demoMode && (
+            <>
+              <Text style={[styles.muted, { marginTop: 14, marginBottom: 6 }]}>Quick Sign In:</Text>
+              <View style={{ flexDirection: 'row', gap: 8 }}>
+                {DEMO_USERS.map((d) => (
+                  <Pressable
+                    key={d.email}
+                    style={styles.demoBtn}
+                    disabled={busy}
+                    onPress={() => handlePasswordLogin(d.email, d.pass)}
+                  >
+                    <Text style={styles.demoText}>{d.label}</Text>
+                  </Pressable>
+                ))}
+              </View>
+            </>
+          )}
         </View>
       )}
 

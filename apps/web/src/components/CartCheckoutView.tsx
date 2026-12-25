@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react';
 import {
+  ApiClientError,
   formatInr,
   type BuyerAddress,
   type CartSummary,
@@ -12,6 +13,7 @@ import { InvoiceModal } from './InvoiceModal.tsx';
 interface CartCheckoutViewProps {
   api: FacMartApiClient;
   cart: CartSummary | null;
+  demoMode?: boolean;
   isAuthenticated: boolean;
   onRequireAuth: () => void;
   onRefreshCart: () => void;
@@ -22,6 +24,7 @@ interface CartCheckoutViewProps {
 export function CartCheckoutView({
   api,
   cart,
+  demoMode = import.meta.env.DEV,
   isAuthenticated,
   onRequireAuth,
   onRefreshCart,
@@ -35,6 +38,11 @@ export function CartCheckoutView({
   const [newLabel, setNewLabel] = useState('');
   const [newRecipient, setNewRecipient] = useState('');
   const [newPhone, setNewPhone] = useState('+919800000000');
+  const [newAddressLine, setNewAddressLine] = useState('');
+  const [newCity, setNewCity] = useState('Nagpur');
+  const [newPincode, setNewPincode] = useState('440016');
+  const [newIsDefault, setNewIsDefault] = useState(true);
+  const [savingAddress, setSavingAddress] = useState(false);
   const [address, setAddress] = useState('Plot E-18, Hingna MIDC');
   const [city, setCity] = useState('Nagpur');
   const [pincode, setPincode] = useState('440016');
@@ -89,21 +97,45 @@ export function CartCheckoutView({
   const handleSaveNewAddress = async (e: React.FormEvent) => {
     e.preventDefault();
     setError(null);
+    setSuccess(null);
+    setSavingAddress(true);
     try {
       const res = await api.createAddress({
-        label: newLabel || 'Factory Gate',
+        label: newLabel.trim() || 'Factory Gate',
         recipientName: newRecipient,
         phone: newPhone,
-        addressLine: address,
-        city,
-        pincode,
-        isDefault: true,
+        addressLine: newAddressLine,
+        city: newCity,
+        pincode: newPincode,
+        isDefault: newIsDefault,
       });
       setShowNewAddressForm(false);
       setNewLabel('');
       setNewRecipient('');
+      setNewAddressLine('');
+      setNewCity('Nagpur');
+      setNewPincode('440016');
+      setNewIsDefault(true);
       loadAddresses();
       selectSavedAddress(res.address);
+      setSuccess(`Saved delivery address "${res.address.label}".`);
+    } catch (err) {
+      setError((err as Error).message);
+    } finally {
+      setSavingAddress(false);
+    }
+  };
+
+  const handleDeleteAddress = async (addressId: string) => {
+    setError(null);
+    setSuccess(null);
+    try {
+      await api.deleteAddress(addressId);
+      if (selectedAddressId === addressId) {
+        setSelectedAddressId('custom');
+      }
+      loadAddresses();
+      setSuccess('Delivery address removed.');
     } catch (err) {
       setError((err as Error).message);
     }
@@ -142,17 +174,29 @@ export function CartCheckoutView({
         paymentMethod,
       });
 
-      const confirmed = await api.confirmDemoPayment({
-        paymentReference: checkoutRes.paymentIntent.reference,
-        status: 'paid',
-      });
+      const orderNumbers = checkoutRes.orders.map((o) => o.orderNumber).join(', ');
+      let finalOrders = checkoutRes.orders;
+      let statusMessage = `Order ${orderNumbers} placed (Ref: ${checkoutRes.paymentIntent.reference}). Awaiting payment confirmation.`;
 
-      setSuccess(
-        `Payment confirmed for ${confirmed.orders.map((o) => o.orderNumber).join(', ')}.`
-      );
+      if (demoMode) {
+        try {
+          const confirmed = await api.confirmDemoPayment({
+            paymentReference: checkoutRes.paymentIntent.reference,
+            status: 'paid',
+          });
+          finalOrders = confirmed.orders;
+          statusMessage = `Payment confirmed for ${confirmed.orders.map((o) => o.orderNumber).join(', ')}.`;
+        } catch (confirmErr) {
+          if (!(confirmErr instanceof ApiClientError && confirmErr.code === 'DISABLED_IN_PRODUCTION')) {
+            throw confirmErr;
+          }
+        }
+      }
+
+      setSuccess(statusMessage);
       onRefreshCart();
-      if (confirmed.orders[0]) {
-        const invRes = await api.getOrderInvoice(confirmed.orders[0].id);
+      if (finalOrders[0]) {
+        const invRes = await api.getOrderInvoice(finalOrders[0].id);
         setInvoice(invRes.invoice);
       }
       onOrderPlaced();
@@ -171,12 +215,14 @@ export function CartCheckoutView({
       {error && <div className="alert alert-error">{error}</div>}
       {success && <div className="alert alert-success">{success}</div>}
 
-      {items.length === 0 ? (
-        <div className="card muted">Your cart is empty. Browse the catalog to add spare parts.</div>
-      ) : (
-        <div className="grid-2">
-          <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
-            {items.map((item) => (
+      <div className="grid-2">
+        <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
+          {items.length === 0 ? (
+            <div className="card muted">
+              Your cart is empty. Browse the catalog to add spare parts, or save your delivery addresses on the right.
+            </div>
+          ) : (
+            items.map((item) => (
               <div key={item.id} className="card">
                 <div style={{ display: 'flex', gap: 12, alignItems: 'center' }}>
                   <img
@@ -224,37 +270,43 @@ export function CartCheckoutView({
                   </div>
                 </div>
               </div>
-            ))}
-          </div>
+            ))
+          )}
+        </div>
 
-          <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
-            <div className="card">
-              <div className="row-between" style={{ marginBottom: 8 }}>
-                <strong>1. Select Delivery Address</strong>
-                <button
-                  type="button"
-                  className="btn btn-sm"
-                  onClick={() => setShowNewAddressForm(!showNewAddressForm)}
-                >
-                  {showNewAddressForm ? 'Cancel' : '+ Add Address'}
-                </button>
+        <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
+          <div className="card">
+            <div className="row-between" style={{ marginBottom: 8 }}>
+              <strong>1. Delivery Addresses</strong>
+              <button
+                type="button"
+                className="btn btn-sm"
+                onClick={() => setShowNewAddressForm(!showNewAddressForm)}
+              >
+                {showNewAddressForm ? 'Cancel' : '+ Add Address'}
+              </button>
+            </div>
+
+            {addresses.length === 0 ? (
+              <div className="muted" style={{ marginBottom: 8 }}>
+                No saved addresses yet. Click "+ Add Address" to save your factory or shop address.
               </div>
-
-              {addresses.length > 0 && (
-                <div style={{ display: 'flex', flexDirection: 'column', gap: 6, marginBottom: 10 }}>
-                  {addresses.map((a) => (
-                    <label
-                      key={a.id}
-                      style={{
-                        display: 'flex',
-                        gap: 8,
-                        padding: 8,
-                        border: '1px solid',
-                        borderColor: selectedAddressId === a.id ? '#111827' : '#e5e7eb',
-                        borderRadius: 4,
-                        cursor: 'pointer',
-                      }}
-                    >
+            ) : (
+              <div style={{ display: 'flex', flexDirection: 'column', gap: 6, marginBottom: 10 }}>
+                {addresses.map((a) => (
+                  <div
+                    key={a.id}
+                    className="row-between"
+                    style={{
+                      gap: 8,
+                      padding: 8,
+                      border: '1px solid',
+                      borderColor: selectedAddressId === a.id ? '#ea580c' : '#e5e7eb',
+                      borderRadius: 4,
+                      alignItems: 'flex-start',
+                    }}
+                  >
+                    <label style={{ display: 'flex', gap: 8, cursor: 'pointer', flex: 1 }}>
                       <input
                         type="radio"
                         name="saved-addr"
@@ -262,64 +314,91 @@ export function CartCheckoutView({
                         onChange={() => selectSavedAddress(a)}
                       />
                       <div>
-                        <strong>{a.label}</strong> ({a.recipientName}, {a.phone})
+                        <strong>{a.label}</strong>{' '}
+                        {a.isDefault && <span className="badge badge-verified">Default</span>} ({a.recipientName}, {a.phone})
                         <div className="muted">
                           {a.addressLine}, {a.city} - {a.pincode}
                         </div>
                       </div>
                     </label>
-                  ))}
+                    <button
+                      type="button"
+                      className="btn btn-danger btn-sm"
+                      onClick={() => handleDeleteAddress(a.id)}
+                    >
+                      Remove
+                    </button>
+                  </div>
+                ))}
+              </div>
+            )}
+
+            {showNewAddressForm && (
+              <form
+                onSubmit={handleSaveNewAddress}
+                style={{ borderTop: '1px solid #e5e7eb', paddingTop: 10 }}
+              >
+                <div className="grid-2">
+                  <div className="field">
+                    <label>Address Label</label>
+                    <input
+                      placeholder="e.g. Plant 2 Main Gate"
+                      value={newLabel}
+                      onChange={(e) => setNewLabel(e.target.value)}
+                    />
+                  </div>
+                  <div className="field">
+                    <label>Recipient Name</label>
+                    <input
+                      required
+                      value={newRecipient}
+                      onChange={(e) => setNewRecipient(e.target.value)}
+                    />
+                  </div>
                 </div>
-              )}
-
-              {showNewAddressForm && (
-                <form
-                  onSubmit={handleSaveNewAddress}
-                  style={{ borderTop: '1px solid #e5e7eb', paddingTop: 10 }}
-                >
-                  <div className="grid-2">
-                    <div className="field">
-                      <label>Address Label</label>
-                      <input
-                        placeholder="e.g. Plant 2 Main Gate"
-                        value={newLabel}
-                        onChange={(e) => setNewLabel(e.target.value)}
-                      />
-                    </div>
-                    <div className="field">
-                      <label>Recipient Name</label>
-                      <input
-                        required
-                        value={newRecipient}
-                        onChange={(e) => setNewRecipient(e.target.value)}
-                      />
-                    </div>
+                <div className="field">
+                  <label>Phone</label>
+                  <input required value={newPhone} onChange={(e) => setNewPhone(e.target.value)} />
+                </div>
+                <div className="field">
+                  <label>Plot / Street Address</label>
+                  <input
+                    required
+                    placeholder="e.g. Plot E-18, Hingna MIDC"
+                    value={newAddressLine}
+                    onChange={(e) => setNewAddressLine(e.target.value)}
+                  />
+                </div>
+                <div className="grid-2">
+                  <div className="field">
+                    <label>City</label>
+                    <input required value={newCity} onChange={(e) => setNewCity(e.target.value)} />
                   </div>
                   <div className="field">
-                    <label>Phone</label>
-                    <input required value={newPhone} onChange={(e) => setNewPhone(e.target.value)} />
+                    <label>Pincode</label>
+                    <input
+                      required
+                      value={newPincode}
+                      onChange={(e) => setNewPincode(e.target.value)}
+                    />
                   </div>
-                  <div className="field">
-                    <label>Plot / Street Address</label>
-                    <input required value={address} onChange={(e) => setAddress(e.target.value)} />
-                  </div>
-                  <div className="grid-2">
-                    <div className="field">
-                      <label>City</label>
-                      <input required value={city} onChange={(e) => setCity(e.target.value)} />
-                    </div>
-                    <div className="field">
-                      <label>Pincode</label>
-                      <input required value={pincode} onChange={(e) => setPincode(e.target.value)} />
-                    </div>
-                  </div>
-                  <button type="submit" className="btn btn-sm btn-primary">
-                    Save Address
-                  </button>
-                </form>
-              )}
-            </div>
+                </div>
+                <label style={{ display: 'flex', gap: 8, alignItems: 'center', marginBottom: 10 }}>
+                  <input
+                    type="checkbox"
+                    checked={newIsDefault}
+                    onChange={(e) => setNewIsDefault(e.target.checked)}
+                  />
+                  <span>Set as default delivery address</span>
+                </label>
+                <button type="submit" className="btn btn-sm btn-primary" disabled={savingAddress}>
+                  {savingAddress ? 'Saving...' : 'Save Address'}
+                </button>
+              </form>
+            )}
+          </div>
 
+          {items.length > 0 && (
             <form className="card" onSubmit={handleCheckout}>
               <strong>2. Payment &amp; Tax Invoice</strong>
               <div style={{ marginTop: 10 }}>
@@ -400,12 +479,13 @@ export function CartCheckoutView({
                 {busy ? 'Processing Payment...' : 'Pay & Generate Tax Invoice'}
               </button>
             </form>
-          </div>
+          )}
         </div>
-      )}
+      </div>
 
       {invoice && (
         <InvoiceModal
+          api={api}
           invoice={invoice}
           onClose={() => {
             setInvoice(null);

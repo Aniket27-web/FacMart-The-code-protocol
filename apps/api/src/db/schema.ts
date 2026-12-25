@@ -196,6 +196,13 @@ export async function applySchema(db: FacMartDatabase): Promise<void> {
       city TEXT NOT NULL,
       status TEXT NOT NULL DEFAULT 'open' CHECK (status IN ('open', 'responded', 'accepted', 'resolved', 'cancelled')),
       accepted_response_id TEXT,
+      manufacturer TEXT NOT NULL DEFAULT '',
+      required_quantity INTEGER NOT NULL DEFAULT 1 CHECK (required_quantity > 0),
+      technical_specs TEXT NOT NULL DEFAULT '',
+      factory_name TEXT NOT NULL DEFAULT '',
+      delivery_address TEXT NOT NULL DEFAULT '',
+      required_by TEXT,
+      priority TEXT NOT NULL DEFAULT 'critical' CHECK (priority IN ('critical', 'high', 'medium')),
       created_at TEXT NOT NULL
     );
 
@@ -207,6 +214,10 @@ export async function applySchema(db: FacMartDatabase): Promise<void> {
       eta_minutes INTEGER NOT NULL,
       message TEXT NOT NULL,
       status TEXT NOT NULL DEFAULT 'offered' CHECK (status IN ('offered', 'accepted', 'declined')),
+      verified_quantity INTEGER CHECK (verified_quantity IS NULL OR verified_quantity >= 0),
+      stock_condition TEXT CHECK (stock_condition IS NULL OR stock_condition IN ('new', 'surplus', 'refurbished', 'used')),
+      after_hours_available INTEGER NOT NULL DEFAULT 0,
+      pickup_available INTEGER NOT NULL DEFAULT 0,
       created_at TEXT NOT NULL,
       UNIQUE(alert_id, seller_id)
     );
@@ -248,6 +259,22 @@ export async function applySchema(db: FacMartDatabase): Promise<void> {
       created_at TEXT NOT NULL
     );
 
+    CREATE TABLE IF NOT EXISTS order_deliveries (
+      order_id TEXT PRIMARY KEY REFERENCES orders(id) ON DELETE CASCADE,
+      driver_name TEXT NOT NULL,
+      driver_phone TEXT NOT NULL,
+      vehicle_number TEXT NOT NULL,
+      origin_lat DOUBLE PRECISION NOT NULL,
+      origin_lng DOUBLE PRECISION NOT NULL,
+      dest_lat DOUBLE PRECISION NOT NULL,
+      dest_lng DOUBLE PRECISION NOT NULL,
+      current_lat DOUBLE PRECISION NOT NULL,
+      current_lng DOUBLE PRECISION NOT NULL,
+      eta_minutes INTEGER NOT NULL DEFAULT 35,
+      tracking_note TEXT NOT NULL DEFAULT '',
+      updated_at TEXT NOT NULL
+    );
+
     CREATE INDEX IF NOT EXISTS idx_users_email ON users(email);
     CREATE INDEX IF NOT EXISTS idx_users_phone ON users(phone);
     CREATE INDEX IF NOT EXISTS idx_seller_profiles_city_status ON seller_profiles(city, verification_status);
@@ -268,6 +295,7 @@ export async function applySchema(db: FacMartDatabase): Promise<void> {
     CREATE INDEX IF NOT EXISTS idx_notifications_user_unread ON notifications(user_id, is_read, created_at);
     CREATE INDEX IF NOT EXISTS idx_buyer_addresses_user ON buyer_addresses(user_id, is_default);
     CREATE INDEX IF NOT EXISTS idx_otp_challenges_lookup ON otp_challenges(identifier, purpose, consumed_at);
+    CREATE INDEX IF NOT EXISTS idx_order_deliveries_updated ON order_deliveries(updated_at);
   `);
 
   const recordMigration = async (version: number, name: string) => {
@@ -355,4 +383,30 @@ export async function applySchema(db: FacMartDatabase): Promise<void> {
     );
   }
   await recordMigration(6, 'add_product_location');
+  await recordMigration(7, 'add_order_deliveries');
+
+  // Migration v8: additive details for emergency procurement requests and supplier offers.
+  const addColumn = async (table: string, column: string, sqliteType: string, pgType: string) => {
+    if (db.dialect === 'sqlite') {
+      const cols = await db.all<{ name: string }>(`PRAGMA table_info(${table})`);
+      if (!cols.some((col) => col.name === column)) {
+        await db.exec(`ALTER TABLE ${table} ADD COLUMN ${column} ${sqliteType}`);
+      }
+    } else {
+      await db.exec(`ALTER TABLE ${table} ADD COLUMN IF NOT EXISTS ${column} ${pgType}`);
+    }
+  };
+  await addColumn('emergency_alerts', 'manufacturer', "TEXT NOT NULL DEFAULT ''", "TEXT NOT NULL DEFAULT ''");
+  await addColumn('emergency_alerts', 'required_quantity', 'INTEGER NOT NULL DEFAULT 1', 'INTEGER NOT NULL DEFAULT 1');
+  await addColumn('emergency_alerts', 'technical_specs', "TEXT NOT NULL DEFAULT ''", "TEXT NOT NULL DEFAULT ''");
+  await addColumn('emergency_alerts', 'factory_name', "TEXT NOT NULL DEFAULT ''", "TEXT NOT NULL DEFAULT ''");
+  await addColumn('emergency_alerts', 'delivery_address', "TEXT NOT NULL DEFAULT ''", "TEXT NOT NULL DEFAULT ''");
+  await addColumn('emergency_alerts', 'required_by', 'TEXT', 'TEXT');
+  await addColumn('emergency_alerts', 'priority', "TEXT NOT NULL DEFAULT 'critical'", "TEXT NOT NULL DEFAULT 'critical'");
+  await addColumn('emergency_responses', 'verified_quantity', 'INTEGER', 'INTEGER');
+  await addColumn('emergency_responses', 'stock_condition', 'TEXT', 'TEXT');
+  await addColumn('emergency_responses', 'after_hours_available', 'INTEGER NOT NULL DEFAULT 0', 'INTEGER NOT NULL DEFAULT 0');
+  await addColumn('emergency_responses', 'pickup_available', 'INTEGER NOT NULL DEFAULT 0', 'INTEGER NOT NULL DEFAULT 0');
+  await db.exec(`CREATE INDEX IF NOT EXISTS idx_emergency_priority ON emergency_alerts(priority, created_at)`);
+  await recordMigration(8, 'add_emergency_procurement_details');
 }

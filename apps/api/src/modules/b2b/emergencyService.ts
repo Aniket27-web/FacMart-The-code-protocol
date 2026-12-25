@@ -29,6 +29,13 @@ interface EmergencyAlertRow {
   accepted_response_id: string | null;
   response_count?: number | string;
   created_at: string;
+  manufacturer?: string;
+  required_quantity?: number;
+  technical_specs?: string;
+  factory_name?: string;
+  delivery_address?: string;
+  required_by?: string | null;
+  priority?: EmergencyAlert['priority'];
 }
 
 interface EmergencyResponseRow {
@@ -45,6 +52,10 @@ interface EmergencyResponseRow {
   message: string;
   status: EmergencyResponse['status'];
   created_at: string;
+  verified_quantity?: number | null;
+  stock_condition?: EmergencyResponse['stockCondition'];
+  after_hours_available?: number;
+  pickup_available?: number;
 }
 
 function mapEmergencyResponse(
@@ -56,7 +67,8 @@ function mapEmergencyResponse(
     alertId: r.alert_id,
     sellerId: r.seller_id,
     sellerName: r.seller_name,
-    sellerPhone: r.seller_phone,
+    // Supplier contact details become visible only after the buyer accepts this exact offer.
+    sellerPhone: r.status === 'accepted' ? r.seller_phone : undefined,
     sellerCity: r.seller_city,
     quotedPricePaise: Number(r.quoted_price_paise),
     etaMinutes: Number(r.eta_minutes),
@@ -67,6 +79,10 @@ function mapEmergencyResponse(
         : null,
     status: r.status,
     createdAt: r.created_at,
+    verifiedQuantity: r.verified_quantity == null ? null : Number(r.verified_quantity),
+    stockCondition: r.stock_condition ?? null,
+    afterHoursAvailable: Boolean(r.after_hours_available),
+    pickupAvailable: Boolean(r.pickup_available),
   };
 }
 
@@ -94,6 +110,13 @@ function mapEmergencyAlert(
     distanceKm: opts.distanceKm,
     responseCount: row.response_count !== undefined ? Number(row.response_count) : undefined,
     createdAt: row.created_at,
+    manufacturer: row.manufacturer ?? '',
+    requiredQuantity: Number(row.required_quantity ?? 1),
+    technicalSpecs: row.technical_specs ?? '',
+    factoryName: row.factory_name ?? '',
+    deliveryAddress: hide ? '' : row.delivery_address ?? '',
+    requiredBy: row.required_by ?? null,
+    priority: row.priority ?? row.urgency,
   };
 }
 
@@ -118,8 +141,9 @@ export class EmergencyService {
     await this.database.run(
       `INSERT INTO emergency_alerts (
         id, requester_id, title, machine_model, part_code, description, image_url, urgency,
-        lat, lng, radius_km, city, status, created_at
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'open', ?)`,
+        lat, lng, radius_km, city, manufacturer, required_quantity, technical_specs, factory_name,
+        delivery_address, required_by, priority, status, created_at
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'open', ?)`,
       [
         id,
         requesterId,
@@ -133,6 +157,13 @@ export class EmergencyService {
         data.lng,
         data.radiusKm,
         data.city,
+        data.manufacturer ?? '',
+        data.requiredQuantity ?? 1,
+        data.technicalSpecs ?? '',
+        data.factoryName ?? '',
+        data.deliveryAddress ?? '',
+        data.requiredBy ?? null,
+        data.priority ?? data.urgency,
         now,
       ]
     );
@@ -340,15 +371,18 @@ export class EmergencyService {
       if (existing) {
         await tx.run(
           `UPDATE emergency_responses
-           SET quoted_price_paise = ?, eta_minutes = ?, message = ?, status = 'offered'
+             SET quoted_price_paise = ?, eta_minutes = ?, message = ?, verified_quantity = ?,
+                 stock_condition = ?, after_hours_available = ?, pickup_available = ?, status = 'offered'
            WHERE id = ?`,
-          [data.quotedPricePaise, data.etaMinutes, data.message, responseId]
+          [data.quotedPricePaise, data.etaMinutes, data.message, data.verifiedQuantity ?? null,
+            data.stockCondition ?? null, data.afterHoursAvailable ?? false, data.pickupAvailable ?? false, responseId]
         );
       } else {
         await tx.run(
           `INSERT INTO emergency_responses (
-            id, alert_id, seller_id, quoted_price_paise, eta_minutes, message, status, created_at
-          ) VALUES (?, ?, ?, ?, ?, ?, 'offered', ?)`,
+            id, alert_id, seller_id, quoted_price_paise, eta_minutes, message, verified_quantity,
+            stock_condition, after_hours_available, pickup_available, status, created_at
+          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'offered', ?)`,
           [
             responseId,
             alertId,
@@ -356,6 +390,10 @@ export class EmergencyService {
             data.quotedPricePaise,
             data.etaMinutes,
             data.message,
+            data.verifiedQuantity ?? null,
+            data.stockCondition ?? null,
+            data.afterHoursAvailable ?? false,
+            data.pickupAvailable ?? false,
             now,
           ]
         );

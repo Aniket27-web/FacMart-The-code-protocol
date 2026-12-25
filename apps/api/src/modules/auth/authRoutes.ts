@@ -71,4 +71,10 @@ export function registerAuthRoutes(
     const auth = requireAuth(ctx);
     return authService.getMe(auth.userId);
   });
+
+  router.patch('/api/seller/profile', async (ctx) => {
+    const auth = requireAuth(ctx);
+    const body = await ctx.readJson();
+    return { sellerProfile: await authService.updateSellerProfile(auth, body) };
+  });
 }

@@ -18,6 +18,10 @@
   box-sizing: border-box;
 }
 
+html {
+  scroll-behavior: smooth;
+}
+
 body {
   margin: 0;
   font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
@@ -25,6 +29,7 @@ body {
   color: var(--ink);
   line-height: 1.45;
   font-size: 14px;
+  -webkit-font-smoothing: antialiased;
 }
 
 button, input, select, textarea {
@@ -165,6 +170,17 @@ button, input, select, textarea {
   border: 1px solid var(--border);
   border-radius: var(--radius);
   padding: 14px;
+  transition: border-color 140ms ease, transform 140ms cubic-bezier(0.2, 0.8, 0.2, 1);
+}
+
+.grid-3 > .card {
+  content-visibility: auto;
+  contain-intrinsic-size: 300px;
+}
+
+.grid-3 > .card:hover {
+  border-color: #94a3b8;
+  transform: translateY(-1px);
 }
 
 .part-thumb {
@@ -222,6 +238,11 @@ button, input, select, textarea {
   cursor: pointer;
   font-weight: 600;
   font-size: 0.86rem;
+  transition: background-color 120ms ease, border-color 120ms ease, transform 100ms ease;
+}
+
+.btn:active:not(:disabled) {
+  transform: scale(0.98);
 }
 
 .btn:disabled {

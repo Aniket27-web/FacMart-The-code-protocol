@@ -20,10 +20,15 @@ export function verifyPassword(password: string, storedHash: string): boolean {
   return crypto.timingSafeEqual(derived, expected);
 }
 
+export type TokenType = 'access' | 'refresh' | 'invoice_dl';
+
 export interface TokenPayload {
   sub: string;
   role: UserRole;
-  typ: 'access' | 'refresh';
+  typ: TokenType;
+  sellerId?: string | null;
+  factoryId?: string | null;
+  orderId?: string;
   iat: number;
   exp: number;
   jti: string;
@@ -59,7 +64,7 @@ export function signToken(
 export function verifyToken(
   token: string,
   secret: string,
-  expectedType: 'access' | 'refresh'
+  expectedType: TokenType
 ): TokenPayload | null {
   const parts = token.split('.');
   if (parts.length !== 3) return null;

@@ -1,7 +1,7 @@
 import type http from 'node:http';
 import { loadConfig } from '../apps/api/src/config/env.ts';
 import { createFacMartApp, type FacMartApp } from '../apps/api/src/app.ts';
-import { seedDevelopmentDatabase } from '../apps/api/src/db/seedData.ts';
+import { bootstrapDatabase } from '../apps/api/src/db/masterCatalog.ts';
 
 let appPromise: Promise<FacMartApp> | null = null;
 
@@ -10,9 +10,7 @@ async function getApp(): Promise<FacMartApp> {
     appPromise = (async () => {
       const config = loadConfig();
       const app = await createFacMartApp(config);
-      if (process.env.AUTO_SEED !== 'false') {
-        await seedDevelopmentDatabase(app.database);
-      }
+      await bootstrapDatabase(app.database, config.nodeEnv);
       return app;
     })().catch((err) => {
       appPromise = null;

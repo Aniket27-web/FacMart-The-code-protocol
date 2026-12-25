@@ -27,7 +27,11 @@ export function saveStoredSession(session: AuthSession | null): void {
   }
 }
 
-const API_BASE = (import.meta.env.VITE_API_BASE_URL ?? '').replace(/\/+$/, '');
+const API_BASE = (
+  import.meta.env.DEV
+    ? (import.meta.env.VITE_DEV_API_URL ?? '')
+    : (import.meta.env.VITE_API_BASE_URL ?? '')
+).replace(/\/+$/, '');
 
 export function resolveWebAssetUrl(pathOrUrl: string | null | undefined): string {
   const path = pathOrUrl || '/parts/generic-part.png';
