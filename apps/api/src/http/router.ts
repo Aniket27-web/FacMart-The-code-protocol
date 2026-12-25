@@ -21,6 +21,7 @@ export interface AuthUserContext {
   role: UserRole;
   sellerId: string | null;
   factoryId: string | null;
+  sellerTeamRole?: 'owner' | 'member' | null;
 }
 
 export interface RequestContext {

@@ -313,6 +313,28 @@ export interface AuthSession {
   factoryProfile?: FactoryProfile | null;
 }
 
+export interface SellerTeamMember {
+  id: string;
+  userId: string;
+  name: string;
+  email: string;
+  phone: string;
+  canManageInventory: boolean;
+  canManageEmergency: boolean;
+  canManageOrders: boolean;
+  status: 'active' | 'disabled';
+  createdAt: string;
+}
+
+export interface SellerTeamInvitation {
+  id: string;
+  name: string;
+  email: string;
+  expiresAt: number;
+  accepted: boolean;
+  createdAt: string;
+}
+
 export interface ParsedInventoryRow {
   lineNumber: number;
   rawName: string;

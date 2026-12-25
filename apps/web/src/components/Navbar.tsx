@@ -23,7 +23,7 @@ interface NavbarProps {
   unreadNotifications: number;
   city: CityPreset;
   onCityChange: (city: CityPreset) => void;
-  onOpenAuth: () => void;
+  onOpenAuth: (role: 'customer' | 'seller') => void;
   onLogout: () => void;
 }
 
@@ -132,9 +132,14 @@ export function Navbar({
               </button>
             </>
           ) : (
-            <button type="button" className="nav-btn" onClick={onOpenAuth}>
-              Sign In / Register
-            </button>
+            <>
+              <button type="button" className="nav-btn" onClick={() => onOpenAuth('customer')}>
+                Buyer Login
+              </button>
+              <button type="button" className="nav-btn" onClick={() => onOpenAuth('seller')}>
+                Seller Portal
+              </button>
+            </>
           )}
 
           {role !== 'seller' && (

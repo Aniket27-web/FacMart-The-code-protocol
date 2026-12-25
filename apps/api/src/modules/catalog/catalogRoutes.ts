@@ -3,7 +3,7 @@ import type { AppConfig } from '../../config/env.ts';
 import type { FacMartDatabase } from '../../db/database.ts';
 import { HttpError, type HttpRouter } from '../../http/router.ts';
 import { saveValidatedImageBase64 } from '../../security/upload.ts';
-import { assertVerifiedSeller, requireRole } from '../auth/authService.ts';
+import { assertSellerCapability, assertVerifiedSeller, requireRole } from '../auth/authService.ts';
 import type { CatalogService } from './catalogService.ts';
 
 export function registerCatalogRoutes(
@@ -50,6 +50,7 @@ export function registerCatalogRoutes(
 
   router.post('/api/products', async (ctx) => {
     const auth = requireRole(ctx, ['seller', 'admin']);
+    if (auth.role === 'seller') await assertSellerCapability(database, auth, 'inventory');
     const body = await ctx.readJson();
     return { status: 201, body: { product: await catalogService.createProduct(body, auth) } };
   });
@@ -85,28 +86,28 @@ export function registerCatalogRoutes(
 
   router.get('/api/seller/listings', async (ctx) => {
     const auth = requireRole(ctx, ['seller']);
-    if (!auth.sellerId) throw new HttpError(403, 'SELLER_PROFILE_MISSING', 'Seller profile missing');
-    return { items: await catalogService.getSellerListings(auth.sellerId) };
+    const sellerId = await assertSellerCapability(database, auth, 'inventory');
+    return { items: await catalogService.getSellerListings(sellerId) };
   });
 
   router.post('/api/seller/listings', async (ctx) => {
     const auth = requireRole(ctx, ['seller']);
-    if (!auth.sellerId) throw new HttpError(403, 'SELLER_PROFILE_MISSING', 'Seller profile missing');
+    const sellerId = await assertSellerCapability(database, auth, 'inventory');
     const body = await ctx.readJson();
     return {
       status: 201,
-      body: { listing: await catalogService.upsertSellerListing(auth.sellerId, body) },
+      body: { listing: await catalogService.upsertSellerListing(sellerId, body) },
     };
   });
 
   router.post('/api/seller/inventory/import', async (ctx) => {
     const auth = requireRole(ctx, ['seller']);
-    if (!auth.sellerId) throw new HttpError(403, 'SELLER_PROFILE_MISSING', 'Seller profile missing');
+    const sellerId = await assertSellerCapability(database, auth, 'inventory');
     const body = (await ctx.readJson()) as { csvText?: string };
     return {
       status: 201,
       body: await catalogService.importImperfectInventory(
-        auth.sellerId,
+        sellerId,
         body?.csvText ?? '',
         auth.userId
       ),

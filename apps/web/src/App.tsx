@@ -55,6 +55,7 @@ export function App() {
     unreadCount: number;
   }>({ items: [], unreadCount: 0 });
   const [authModalOpen, setAuthModalOpen] = useState(false);
+  const [authPortalRole, setAuthPortalRole] = useState<'customer' | 'seller'>('customer');
   const [demoMode, setDemoMode] = useState<boolean>(import.meta.env.DEV);
   const [googleMapsApiKey, setGoogleMapsApiKey] = useState<string | null>(null);
   const [runtimeError, setRuntimeError] = useState<string | null>(null);
@@ -154,7 +155,10 @@ export function App() {
         unreadNotifications={notifications.unreadCount}
         city={city}
         onCityChange={setCity}
-        onOpenAuth={() => setAuthModalOpen(true)}
+        onOpenAuth={(role) => {
+          setAuthPortalRole(role);
+          setAuthModalOpen(true);
+        }}
         onLogout={handleLogout}
       />
 
@@ -293,7 +297,9 @@ export function App() {
 
       {authModalOpen && (
         <AuthModal
+          key={authPortalRole}
           api={api}
+          portalRole={authPortalRole}
           demoMode={demoMode}
           onSuccess={handleAuthSuccess}
           onClose={() => setAuthModalOpen(false)}

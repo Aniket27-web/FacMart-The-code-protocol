@@ -19,6 +19,8 @@ import type {
   RfqRequest,
   SellerListing,
   SellerProfile,
+  SellerTeamInvitation,
+  SellerTeamMember,
   UpdateDeliveryTrackingInput,
 } from './types.ts';
 import type {
@@ -290,6 +292,31 @@ export class FacMartApiClient {
       method: 'PATCH',
       body: JSON.stringify(input),
     });
+  }
+
+  getSellerTeam(): Promise<{ members: SellerTeamMember[]; invitations: SellerTeamInvitation[] }> {
+    return this.request('/api/seller/team');
+  }
+
+  createSellerTeamInvitation(input: {
+    name: string;
+    email: string;
+    phone: string;
+    canManageInventory?: boolean;
+    canManageEmergency?: boolean;
+    canManageOrders?: boolean;
+  }): Promise<{ inviteToken: string; expiresAt: number }> {
+    return this.request('/api/seller/team/invitations', { method: 'POST', body: JSON.stringify(input) });
+  }
+
+  updateSellerTeamMemberStatus(memberId: string, enabled: boolean): Promise<{ ok: boolean; status: string }> {
+    return this.request(`/api/seller/team/${encodeURIComponent(memberId)}/status`, {
+      method: 'PATCH', body: JSON.stringify({ enabled }),
+    });
+  }
+
+  acceptSellerTeamInvitation(input: { inviteToken: string; password: string }): Promise<AuthSession> {
+    return this.request('/api/seller/team/accept', { method: 'POST', body: JSON.stringify(input) });
   }
 
   upsertListing(input: UpsertListingInput): Promise<{ listing: SellerListing }> {

@@ -160,6 +160,34 @@ export async function assertVerifiedSeller(
   return sellerId;
 }
 
+export async function assertSellerCapability(
+  database: FacMartDatabase,
+  auth: AuthUserContext,
+  capability: 'inventory' | 'emergency' | 'orders'
+): Promise<string> {
+  if (auth.role !== 'seller' || !auth.sellerId) {
+    throw new HttpError(403, 'SELLER_PROFILE_MISSING', 'Seller workspace is required');
+  }
+  const owner = await database.get<{ user_id: string }>(
+    `SELECT user_id FROM seller_profiles WHERE id = ?`, [auth.sellerId]
+  );
+  if (owner?.user_id === auth.userId) return auth.sellerId;
+  const column = capability === 'inventory'
+    ? 'can_manage_inventory'
+    : capability === 'emergency'
+      ? 'can_manage_emergency'
+      : 'can_manage_orders';
+  const member = await database.get<{ allowed: number }>(
+    `SELECT ${column} AS allowed FROM seller_team_members
+     WHERE seller_id = ? AND user_id = ? AND status = 'active'`,
+    [auth.sellerId, auth.userId]
+  );
+  if (!member || !member.allowed) {
+    throw new HttpError(403, 'SELLER_PERMISSION_REQUIRED', `Seller owner has not granted ${capability} access`);
+  }
+  return auth.sellerId;
+}
+
 export class AuthService {
   private database: FacMartDatabase;
   private config: AppConfig;
@@ -184,12 +212,23 @@ export class AuthService {
 
     if (!user || !user.is_active) return null;
 
-    const seller =
+    let seller =
       user.role === 'seller'
         ? await this.database.get<{ id: string }>(`SELECT id FROM seller_profiles WHERE user_id = ?`, [
             user.id,
           ])
         : undefined;
+
+    let sellerTeamRole: AuthUserContext['sellerTeamRole'] = seller ? 'owner' : null;
+    if (user.role === 'seller' && !seller) {
+      seller = await this.database.get<{ id: string }>(
+        `SELECT sp.id FROM seller_team_members stm
+         JOIN seller_profiles sp ON sp.id = stm.seller_id
+         WHERE stm.user_id = ? AND stm.status = 'active'`,
+        [user.id]
+      );
+      if (seller) sellerTeamRole = 'member';
+    }
 
     const factory =
       user.role === 'factory'
@@ -204,6 +243,7 @@ export class AuthService {
       role: user.role,
       sellerId: seller?.id ?? null,
       factoryId: factory?.id ?? null,
+      sellerTeamRole,
     };
   }
 
@@ -250,8 +290,12 @@ export class AuthService {
 
     if (role === 'seller') {
       const row = await this.database.get<SellerRow>(
-        `SELECT * FROM seller_profiles WHERE user_id = ?`,
-        [userId]
+        `SELECT sp.* FROM seller_profiles sp
+         LEFT JOIN seller_team_members stm ON stm.seller_id = sp.id AND stm.user_id = ? AND stm.status = 'active'
+         WHERE sp.user_id = ? OR stm.user_id = ?
+         ORDER BY CASE WHEN sp.user_id = ? THEN 0 ELSE 1 END
+         LIMIT 1`,
+        [userId, userId, userId, userId]
       );
       if (row) sellerProfile = mapSellerProfile(row);
     } else if (role === 'factory') {
@@ -705,6 +749,12 @@ export class AuthService {
   ): Promise<SellerProfile> {
     if (auth.role !== 'seller' || !auth.sellerId) {
       throw new HttpError(403, 'FORBIDDEN', 'Seller account required');
+    }
+    const owner = await this.database.get<{ user_id: string }>(
+      `SELECT user_id FROM seller_profiles WHERE id = ?`, [auth.sellerId]
+    );
+    if (!owner || owner.user_id !== auth.userId) {
+      throw new HttpError(403, 'SELLER_OWNER_REQUIRED', 'Only the seller owner can edit store settings');
     }
     if (!rawInput || typeof rawInput !== 'object') {
       throw new HttpError(400, 'VALIDATION_ERROR', 'Invalid seller profile payload');

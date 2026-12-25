@@ -11,8 +11,8 @@ interface AccountScreenProps {
 }
 
 const DEMO_USERS = [
-  { label: 'Buyer (Demo)', email: 'customer@facmart.in', pass: 'Demo@1234' },
-  { label: 'Seller (Demo)', email: 'localshop@facmart.in', pass: 'Demo@1234' },
+  { label: 'Buyer (Demo)', role: 'customer' as const, email: 'customer@facmart.in', pass: 'Demo@1234' },
+  { label: 'Seller (Demo)', role: 'seller' as const, email: 'localshop@facmart.in', pass: 'Demo@1234' },
 ];
 
 export function AccountScreen({
@@ -22,7 +22,8 @@ export function AccountScreen({
   onLogin,
   onLogout,
 }: AccountScreenProps) {
-  const [role, setRole] = useState<'customer' | 'seller'>('customer');
+  const [role, setRole] = useState<'customer' | 'seller' | null>(null);
+  const selectedRole = role ?? 'customer';
   const [screen, setScreen] = useState<'login' | 'register' | 'forgot'>('login');
   const [loginMethod, setLoginMethod] = useState<'password' | 'otp'>('password');
 
@@ -55,12 +56,23 @@ export function AccountScreen({
     setInfo(null);
   };
 
+  const completeLogin = (next: AuthSession) => {
+    const allowed = role === 'seller'
+      ? next.user.role === 'seller'
+      : next.user.role === 'customer' || next.user.role === 'factory' || next.user.role === 'admin';
+    if (!allowed) {
+      setError(`This account belongs to the ${next.user.role === 'seller' ? 'seller' : 'buyer'} portal. Go back and choose that sign-in window.`);
+      return;
+    }
+    onLogin(next);
+  };
+
   const handlePasswordLogin = async (e = identifier, p = password) => {
     setBusy(true);
     clearMessages();
     try {
       const s = await api.login({ identifier: e, password: p });
-      onLogin(s);
+      completeLogin(s);
     } catch (err) {
       setError((err as Error).message);
     } finally {
@@ -72,7 +84,7 @@ export function AccountScreen({
     setBusy(true);
     clearMessages();
     try {
-      const res = await api.requestLoginOtp({ phone, role });
+      const res = await api.requestLoginOtp({ phone, role: selectedRole });
       setOtpSent(true);
       setDevOtpHint(res.devOtp ?? null);
       setInfo(`6-digit OTP sent to ${res.phone}`);
@@ -93,7 +105,7 @@ export function AccountScreen({
     clearMessages();
     try {
       const s = await api.verifyLoginOtp({ phone, otp });
-      onLogin(s);
+      completeLogin(s);
     } catch (err) {
       setError((err as Error).message);
     } finally {
@@ -110,8 +122,8 @@ export function AccountScreen({
         email,
         phone,
         password,
-        role,
-        ...(role === 'seller'
+        role: selectedRole,
+        ...(selectedRole === 'seller'
           ? {
               businessName,
               address,
@@ -123,7 +135,7 @@ export function AccountScreen({
             }
           : {}),
       });
-      onLogin(s);
+      completeLogin(s);
     } catch (err) {
       setError((err as Error).message);
     } finally {
@@ -190,6 +202,25 @@ export function AccountScreen({
     );
   }
 
+  if (!role) {
+    return (
+      <View style={styles.container}>
+        <View style={{ alignItems: 'center', marginBottom: 12 }}>
+          <Image source={require('../../assets/facmart-logo.png')} style={{ width: 92, height: 92 }} resizeMode="contain" />
+          <Text style={styles.heading}>Choose your FAC MART workspace</Text>
+        </View>
+        <Pressable style={styles.card} onPress={() => setRole('customer')}>
+          <Text style={styles.heading}>Buyer Login</Text>
+          <Text style={styles.muted}>Search parts, create emergency requests, compare supplier offers, and track orders.</Text>
+        </Pressable>
+        <Pressable style={styles.card} onPress={() => setRole('seller')}>
+          <Text style={styles.heading}>Seller Portal Login</Text>
+          <Text style={styles.muted}>Manage inventory, respond to emergency requests, and handle orders.</Text>
+        </Pressable>
+      </View>
+    );
+  }
+
   return (
     <ScrollView style={styles.container} contentContainerStyle={{ paddingBottom: 24 }}>
       <View style={{ alignItems: 'center', marginBottom: 10 }}>
@@ -207,25 +238,10 @@ export function AccountScreen({
           : 'Reset Password'}
       </Text>
 
-      {/* Role Selector: Buyer or Seller */}
-      <View style={styles.rowGap}>
-        <Pressable
-          style={[styles.toggleBtn, role === 'customer' && styles.toggleActive]}
-          onPress={() => {
-            setRole('customer');
-            clearMessages();
-          }}
-        >
-          <Text style={role === 'customer' ? styles.toggleTextActive : styles.toggleText}>Buyer</Text>
-        </Pressable>
-        <Pressable
-          style={[styles.toggleBtn, role === 'seller' && styles.toggleActive]}
-          onPress={() => {
-            setRole('seller');
-            clearMessages();
-          }}
-        >
-          <Text style={role === 'seller' ? styles.toggleTextActive : styles.toggleText}>Seller</Text>
+      <View style={[styles.rowBetween, { marginBottom: 10 }]}>
+        <Text style={styles.subHead}>{role === 'seller' ? 'Seller Portal' : 'Buyer Account'}</Text>
+        <Pressable onPress={() => { setRole(null); setScreen('login'); clearMessages(); }}>
+          <Text style={styles.link}>Switch workspace</Text>
         </Pressable>
       </View>
 
@@ -367,7 +383,7 @@ export function AccountScreen({
             <>
               <Text style={[styles.muted, { marginTop: 14, marginBottom: 6 }]}>Quick Sign In:</Text>
               <View style={{ flexDirection: 'row', gap: 8 }}>
-                {DEMO_USERS.map((d) => (
+        {DEMO_USERS.filter((d) => d.role === role).map((d) => (
                   <Pressable
                     key={d.email}
                     style={styles.demoBtn}
@@ -512,6 +528,9 @@ const styles = StyleSheet.create({
     borderColor: '#d1d5db',
   },
   heading: { fontSize: 17, fontWeight: '700', marginBottom: 10 },
+  subHead: { fontSize: 14, fontWeight: '700', color: '#111827' },
+  rowBetween: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' },
+  link: { color: '#c2410c', fontWeight: '700', fontSize: 12 },
   rowGap: { flexDirection: 'row', gap: 8, marginBottom: 8 },
   toggleBtn: {
     flex: 1,

@@ -25,6 +25,8 @@ import { registerNotificationRoutes } from './modules/notifications/notification
 import { NotificationService } from './modules/notifications/notificationService.ts';
 import { registerOrderRoutes } from './modules/orders/orderRoutes.ts';
 import { OrderService } from './modules/orders/orderService.ts';
+import { registerSellerTeamRoutes } from './modules/sellerTeam/sellerTeamRoutes.ts';
+import { SellerTeamService } from './modules/sellerTeam/sellerTeamService.ts';
 import { RateLimiter } from './security/rateLimit.ts';
 
 export interface FacMartApp {
@@ -84,6 +86,7 @@ export async function createFacMartApp(config: AppConfig): Promise<FacMartApp> {
   const orderService = new OrderService(database, config, notifications);
   const rfqService = new RfqService(database, notifications);
   const emergencyService = new EmergencyService(database, notifications);
+  const sellerTeamService = new SellerTeamService(database, authService);
 
   router.get('/health', async () => {
     await database.get('SELECT 1 AS ok');
@@ -105,6 +108,7 @@ export async function createFacMartApp(config: AppConfig): Promise<FacMartApp> {
   registerB2BRoutes(router, rfqService, emergencyService);
   registerNotificationRoutes(router, notifications);
   registerAdminRoutes(router, database, notifications);
+  registerSellerTeamRoutes(router, sellerTeamService);
 
   const moduleDir = import.meta?.dirname ?? process.cwd();
   const resolvedUploadRoot = path.resolve(config.uploadDir);

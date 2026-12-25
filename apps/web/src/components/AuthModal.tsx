@@ -3,6 +3,7 @@ import { ApiClientError, type AuthSession, type FacMartApiClient } from '@facmar
 
 interface AuthModalProps {
   api: FacMartApiClient;
+  portalRole: 'customer' | 'seller';
   demoMode?: boolean;
   onSuccess: (session: AuthSession) => void;
   onClose: () => void;
@@ -15,11 +16,12 @@ const DEMO_ACCOUNTS = [
 
 export function AuthModal({
   api,
+  portalRole,
   demoMode = import.meta.env.DEV,
   onSuccess,
   onClose,
 }: AuthModalProps) {
-  const [role, setRole] = useState<'customer' | 'seller'>('customer');
+  const role = portalRole;
   const [screen, setScreen] = useState<'login' | 'register' | 'forgot'>('login');
   const [loginMethod, setLoginMethod] = useState<'password' | 'otp'>('password');
 
@@ -55,13 +57,24 @@ export function AuthModal({
     setInfo(null);
   };
 
+  const completeLogin = (session: AuthSession) => {
+    const allowed = role === 'seller'
+      ? session.user.role === 'seller'
+      : session.user.role === 'customer' || session.user.role === 'factory' || session.user.role === 'admin';
+    if (!allowed) {
+      setError(`This account belongs to the ${session.user.role === 'seller' ? 'seller' : 'buyer'} portal. Use that sign-in window.`);
+      return;
+    }
+    onSuccess(session);
+  };
+
   const handlePasswordLogin = async (e: React.FormEvent) => {
     e.preventDefault();
     setBusy(true);
     resetMessages();
     try {
       const session = await api.login({ identifier, password });
-      onSuccess(session);
+      completeLogin(session);
     } catch (err) {
       setError((err as Error).message);
     } finally {
@@ -96,7 +109,7 @@ export function AuthModal({
     resetMessages();
     try {
       const session = await api.verifyLoginOtp({ phone, otp });
-      onSuccess(session);
+      completeLogin(session);
     } catch (err) {
       setError((err as Error).message);
     } finally {
@@ -127,7 +140,7 @@ export function AuthModal({
             }
           : {}),
       });
-      onSuccess(session);
+      completeLogin(session);
     } catch (err) {
       setError((err as Error).message);
     } finally {
@@ -177,7 +190,7 @@ export function AuthModal({
     resetMessages();
     try {
       const session = await api.login({ email: demoEmail, password: demoPass });
-      onSuccess(session);
+      completeLogin(session);
     } catch (err) {
       setError((err as Error).message);
     } finally {
@@ -186,7 +199,7 @@ export function AuthModal({
   };
 
   return (
-    <div className="modal-backdrop" role="dialog" aria-modal="true" aria-label="Account authentication">
+    <div className="modal-backdrop" role="dialog" aria-modal="true" aria-label={`${role === 'customer' ? 'Buyer' : 'Seller'} sign-in`}>
       <div className="modal-panel" style={{ maxWidth: 480 }}>
         <div className="row-between" style={{ marginBottom: 12 }}>
           <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
@@ -199,7 +212,7 @@ export function AuthModal({
             />
             <h2 style={{ margin: 0, fontSize: '1.15rem' }}>
               {screen === 'login'
-                ? 'Sign in to FacMart'
+                ? `${role === 'customer' ? 'Buyer' : 'Seller Portal'} Sign In`
                 : screen === 'register'
                 ? 'Create FacMart Account'
                 : 'Reset Password'}
@@ -210,28 +223,8 @@ export function AuthModal({
           </button>
         </div>
 
-        {/* Role Selection (Buyer vs Seller) */}
-        <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 8, marginBottom: 12 }}>
-          <button
-            type="button"
-            className={`btn ${role === 'customer' ? 'btn-primary' : ''}`}
-            onClick={() => {
-              setRole('customer');
-              resetMessages();
-            }}
-          >
-            Buyer
-          </button>
-          <button
-            type="button"
-            className={`btn ${role === 'seller' ? 'btn-primary' : ''}`}
-            onClick={() => {
-              setRole('seller');
-              resetMessages();
-            }}
-          >
-            Seller
-          </button>
+        <div className="alert" style={{ marginBottom: 12 }}>
+          {role === 'customer' ? 'Buyer account' : 'Seller portal'} sign-in
         </div>
 
         {/* Top Navigation Tabs: Sign In vs Create Account */}
@@ -385,7 +378,7 @@ export function AuthModal({
                   Quick Sign In:
                 </div>
                 <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6 }}>
-                  {DEMO_ACCOUNTS.map((d) => (
+                  {DEMO_ACCOUNTS.filter((d) => d.role === role).map((d) => (
                     <button
                       key={d.email}
                       type="button"

@@ -409,4 +409,77 @@ export async function applySchema(db: FacMartDatabase): Promise<void> {
   await addColumn('emergency_responses', 'pickup_available', 'INTEGER NOT NULL DEFAULT 0', 'INTEGER NOT NULL DEFAULT 0');
   await db.exec(`CREATE INDEX IF NOT EXISTS idx_emergency_priority ON emergency_alerts(priority, created_at)`);
   await recordMigration(8, 'add_emergency_procurement_details');
+
+  // Migration v9: seller-owned team members and first-acknowledgment alert ownership.
+  await db.exec(`
+    CREATE TABLE IF NOT EXISTS seller_team_members (
+      id TEXT PRIMARY KEY,
+      seller_id TEXT NOT NULL REFERENCES seller_profiles(id) ON DELETE CASCADE,
+      user_id TEXT NOT NULL UNIQUE REFERENCES users(id) ON DELETE CASCADE,
+      can_manage_inventory INTEGER NOT NULL DEFAULT 1,
+      can_manage_emergency INTEGER NOT NULL DEFAULT 1,
+      can_manage_orders INTEGER NOT NULL DEFAULT 0,
+      status TEXT NOT NULL DEFAULT 'active' CHECK (status IN ('active', 'disabled')),
+      added_by TEXT NOT NULL REFERENCES users(id),
+      created_at TEXT NOT NULL,
+      UNIQUE(seller_id, user_id)
+    );
+    CREATE TABLE IF NOT EXISTS seller_team_invites (
+      id TEXT PRIMARY KEY,
+      seller_id TEXT NOT NULL REFERENCES seller_profiles(id) ON DELETE CASCADE,
+      invited_by TEXT NOT NULL REFERENCES users(id),
+      name TEXT NOT NULL,
+      email TEXT NOT NULL,
+      phone TEXT NOT NULL,
+      token_hash TEXT NOT NULL UNIQUE,
+      can_manage_inventory INTEGER NOT NULL DEFAULT 1,
+      can_manage_emergency INTEGER NOT NULL DEFAULT 1,
+      can_manage_orders INTEGER NOT NULL DEFAULT 0,
+      expires_at INTEGER NOT NULL,
+      consumed_at INTEGER,
+      created_at TEXT NOT NULL
+    );
+    CREATE TABLE IF NOT EXISTS emergency_alert_claims (
+      alert_id TEXT PRIMARY KEY REFERENCES emergency_alerts(id) ON DELETE CASCADE,
+      seller_id TEXT NOT NULL REFERENCES seller_profiles(id) ON DELETE CASCADE,
+      claimed_by TEXT NOT NULL REFERENCES users(id),
+      claimed_at TEXT NOT NULL
+    );
+    CREATE TABLE IF NOT EXISTS emergency_night_incentives (
+      alert_id TEXT PRIMARY KEY REFERENCES emergency_alerts(id) ON DELETE CASCADE,
+      response_id TEXT NOT NULL REFERENCES emergency_responses(id),
+      seller_id TEXT NOT NULL REFERENCES seller_profiles(id),
+      beneficiary_user_id TEXT NOT NULL REFERENCES users(id),
+      bonus_percent_basis_points INTEGER NOT NULL CHECK (bonus_percent_basis_points BETWEEN 0 AND 10000),
+      sale_amount_paise INTEGER NOT NULL CHECK (sale_amount_paise >= 0),
+      bonus_amount_paise INTEGER NOT NULL CHECK (bonus_amount_paise >= 0),
+      status TEXT NOT NULL DEFAULT 'accrued' CHECK (status IN ('accrued', 'approved', 'paid', 'rejected')),
+      accrued_at TEXT NOT NULL,
+      paid_at TEXT
+    );
+    CREATE INDEX IF NOT EXISTS idx_seller_team_seller_status ON seller_team_members(seller_id, status);
+    CREATE INDEX IF NOT EXISTS idx_seller_invites_seller_expiry ON seller_team_invites(seller_id, expires_at, consumed_at);
+  `);
+  await recordMigration(9, 'add_seller_teams_and_emergency_claims');
+  await recordMigration(10, 'add_emergency_night_incentive_ledger');
+  await db.exec(`
+    CREATE TABLE IF NOT EXISTS seller_emergency_settings (
+      seller_id TEXT PRIMARY KEY REFERENCES seller_profiles(id) ON DELETE CASCADE,
+      backup_delay_seconds INTEGER NOT NULL DEFAULT 120 CHECK (backup_delay_seconds BETWEEN 0 AND 3600),
+      night_start_hour_ist INTEGER NOT NULL DEFAULT 22 CHECK (night_start_hour_ist BETWEEN 0 AND 23),
+      night_end_hour_ist INTEGER NOT NULL DEFAULT 6 CHECK (night_end_hour_ist BETWEEN 0 AND 23),
+      night_bonus_percent_basis_points INTEGER NOT NULL DEFAULT 1500 CHECK (night_bonus_percent_basis_points BETWEEN 0 AND 10000),
+      updated_at TEXT NOT NULL
+    );
+    CREATE TABLE IF NOT EXISTS emergency_team_claims (
+      id TEXT PRIMARY KEY,
+      alert_id TEXT NOT NULL REFERENCES emergency_alerts(id) ON DELETE CASCADE,
+      seller_id TEXT NOT NULL REFERENCES seller_profiles(id) ON DELETE CASCADE,
+      claimed_by TEXT NOT NULL REFERENCES users(id),
+      claimed_at TEXT NOT NULL,
+      UNIQUE(alert_id, seller_id)
+    );
+    CREATE INDEX IF NOT EXISTS idx_emergency_team_claims_alert ON emergency_team_claims(alert_id, seller_id);
+  `);
+  await recordMigration(11, 'add_seller_emergency_routing_settings');
 }

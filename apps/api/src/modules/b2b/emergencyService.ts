@@ -8,7 +8,7 @@ import {
 } from '@facmart/shared';
 import type { FacMartDatabase } from '../../db/database.ts';
 import { HttpError, type AuthUserContext } from '../../http/router.ts';
-import { assertVerifiedSeller } from '../auth/authService.ts';
+import { assertSellerCapability, assertVerifiedSeller } from '../auth/authService.ts';
 import type { NotificationService } from '../notifications/notificationService.ts';
 
 interface EmergencyAlertRow {
@@ -169,12 +169,13 @@ export class EmergencyService {
     );
 
     const sellers = await this.database.all<{
+      id: string;
       user_id: string;
       lat: number;
       lng: number;
       supports_emergency: number;
     }>(
-      `SELECT user_id, lat, lng, supports_emergency
+      `SELECT id, user_id, lat, lng, supports_emergency
        FROM seller_profiles
        WHERE verification_status = 'verified'`
     );
@@ -189,15 +190,48 @@ export class EmergencyService {
       }))
       .filter((s) => s.km <= data.radiusKm || (Number(s.supports_emergency) === 1 && s.km <= 150));
 
-    this.notifications.enqueueMany(
-      nearby.map((s) => ({
+    this.notifications.enqueueMany(nearby.map((s) => ({
         userId: s.user_id,
         type: 'emergency',
-        title: `[${data.urgency.toUpperCase()}] Emergency Spare Needed (${s.km} km)`,
-        body: `${data.machineModel} (${data.partCode || 'part'}) in ${data.city}: ${data.title}`,
+        title: `[${data.urgency.toUpperCase()}] Emergency request needs seller response`,
+        body: `${data.machineModel} (${data.partCode || 'part'}) in ${data.city}: ${data.title}. Team backups will be notified if the owner does not acknowledge.`,
         referenceId: id,
-      }))
-    );
+      })));
+
+    for (const seller of nearby) {
+      const members = await this.database.all<{ user_id: string }>(
+        `SELECT user_id FROM seller_team_members WHERE seller_id = ? AND status = 'active' AND can_manage_emergency = 1`,
+        [seller.id]
+      );
+      if (members.length === 0) continue;
+      await this.database.run(
+        `INSERT INTO seller_emergency_settings (seller_id, updated_at) VALUES (?, ?)
+         ON CONFLICT(seller_id) DO NOTHING`,
+        [seller.id, now]
+      );
+      const settings = await this.database.get<{ backup_delay_seconds: number }>(
+        `SELECT backup_delay_seconds FROM seller_emergency_settings WHERE seller_id = ?`, [seller.id]
+      );
+      const delayMs = Math.max(0, Number(settings?.backup_delay_seconds ?? 120)) * 1000;
+      const timer = setTimeout(async () => {
+        const claim = await this.database.get<{ id: string }>(
+          `SELECT id FROM emergency_team_claims WHERE alert_id = ? AND seller_id = ?`, [id, seller.id]
+        );
+        const stillOpen = await this.database.get<{ id: string }>(
+          `SELECT id FROM emergency_alerts WHERE id = ? AND status IN ('open', 'responded')`, [id]
+        );
+        if (!claim && stillOpen) {
+          this.notifications.enqueueMany(members.map((member) => ({
+            userId: member.user_id,
+            type: 'emergency' as const,
+            title: `[${data.urgency.toUpperCase()}] Backup needed for seller emergency`,
+            body: `Seller owner has not acknowledged ${data.title}. Review the stock requirement now.`,
+            referenceId: id,
+          })));
+        }
+      }, delayMs);
+      timer.unref?.();
+    }
 
     const row = await this.database.get<EmergencyAlertRow>(
       `SELECT a.*, u.name AS requester_name, 0 AS response_count
@@ -219,7 +253,8 @@ export class EmergencyService {
     if (auth.role === 'admin') {
       where = '1=1';
     } else if (auth.role === 'seller') {
-      const sellerId = await assertVerifiedSeller(this.database, auth.sellerId);
+      const sellerId = await assertSellerCapability(this.database, auth, 'emergency');
+      await assertVerifiedSeller(this.database, sellerId);
       const sellerRow = await this.database.get<{
         lat: number;
         lng: number;
@@ -300,7 +335,8 @@ export class EmergencyService {
     const alertCoords = { lat: Number(alert.lat), lng: Number(alert.lng) };
 
     if (auth.role === 'seller') {
-      const sellerId = await assertVerifiedSeller(this.database, auth.sellerId);
+      const sellerId = await assertSellerCapability(this.database, auth, 'emergency');
+      await assertVerifiedSeller(this.database, sellerId);
       const rows = await this.database.all<EmergencyResponseRow>(
         `SELECT r.*, sp.business_name AS seller_name, u.phone AS seller_phone, sp.city AS seller_city,
                 sp.lat AS seller_lat, sp.lng AS seller_lng
@@ -342,6 +378,8 @@ export class EmergencyService {
       throw new HttpError(400, 'VALIDATION_ERROR', 'Invalid emergency response', validated.errors);
     }
     const data = validated.data;
+
+    // Auth context is resolved for each request, so team membership and permission revocation take effect immediately.
 
     const alert = await this.database.get<{
       id: string;
